@@ -1,0 +1,36 @@
+import { NextRequest, NextResponse } from "next/server";
+import { OWNER_COOKIE_NAME, verifySessionTokenValue } from "@/lib/security";
+import { setWorkerRunningState, triggerEmergencyCloseAll } from "@/lib/store";
+
+export async function POST(req: NextRequest) {
+  const token = req.cookies.get(OWNER_COOKIE_NAME)?.value;
+  if (!verifySessionTokenValue(token)) {
+    return NextResponse.json({ error: "OWNER_LOCKED" }, { status: 401 });
+  }
+
+  const body = (await req.json()) as {
+    action?: "TOGGLE_WORKER" | "EMERGENCY_CLOSE_ALL";
+    running?: boolean;
+  };
+
+  if (body.action === "EMERGENCY_CLOSE_ALL") {
+    const outcome = await triggerEmergencyCloseAll();
+    return NextResponse.json({
+      ok: true,
+      action: "EMERGENCY_CLOSE_ALL",
+      closedCount: outcome.closedCount,
+      control: outcome.control,
+    });
+  }
+
+  if (body.action === "TOGGLE_WORKER" && typeof body.running === "boolean") {
+    const control = await setWorkerRunningState(body.running);
+    return NextResponse.json({
+      ok: true,
+      action: "TOGGLE_WORKER",
+      control,
+    });
+  }
+
+  return NextResponse.json({ error: "Unsupported control action." }, { status: 400 });
+}

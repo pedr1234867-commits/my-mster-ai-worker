@@ -1,0 +1,117 @@
+name: 24/7 Exness MT5 Cloud Executor (Windows Runner)
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_minutes:
+        description: "Continuous execution duration in minutes (max 330 before seamless handoff)"
+        required: false
+        default: "330"
+  schedule:
+    # Auto-restarts every 5 hours 30 minutes so the 24/7 Windows MT5 session runs non-stop
+    - cron: "5 */5 * * *"
+
+concurrency:
+  group: exness-mt5-cloud-executor-singleton
+  cancel-in-progress: false
+
+jobs:
+  run-exness-mt5-executor:
+    name: Exness MT5 Demo 24/7 Executor (Strict Demo Lock)
+    runs-on: windows-latest
+    timeout-minutes: 350
+    env:
+      DEMO_ONLY: ${{ secrets.DEMO_ONLY }}
+      EXNESS_MT5_LOGIN: ${{ secrets.EXNESS_MT5_LOGIN }}
+      EXNESS_MT5_PASSWORD: ${{ secrets.EXNESS_MT5_PASSWORD }}
+      EXNESS_MT5_SERVER: ${{ secrets.EXNESS_MT5_SERVER }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Verify Mandatory Secrets & Strict DEMO_ONLY Lock
+        shell: pwsh
+        run: |
+          if ($env:DEMO_ONLY -ne "true") {
+            Write-Error "FATAL SECURITY LOCK: DEMO_ONLY secret must be set to 'true'."
+            exit 1
+          }
+          $required = @("EXNESS_MT5_LOGIN", "EXNESS_MT5_PASSWORD", "EXNESS_MT5_SERVER", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
+          foreach ($key in $required) {
+            if ([string]::IsNullOrWhiteSpace((Get-Item "Env:$key" -ErrorAction SilentlyContinue).Value)) {
+              Write-Error "Missing required GitHub Action Secret: $key"
+              exit 1
+            }
+          }
+          if ($env:EXNESS_MT5_LOGIN.Trim() -ne "475060612" -or $env:EXNESS_MT5_SERVER.Trim() -ne "Exness-MT5Trial15") {
+            Write-Error "Configured Exness account does not match the approved Demo account/server; executor was not started."
+            exit 1
+          }
+          Write-Host "Required secrets verified. DEMO_ONLY=true and approved Exness Demo identity enforced."
+
+      - name: Set Up Python 3.11 (64-bit Windows)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+
+      - name: Install Python MT5 & Supabase Dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r mt5_executor/requirements.txt
+
+      - name: Download & Install MetaTrader 5 Terminal (Headless Windows)
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\mt5setup.exe"
+          Invoke-WebRequest -Uri "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" -OutFile $installer
+          $proc = Start-Process -FilePath $installer -ArgumentList "/auto" -PassThru
+          $mt5Exe = "C:\Program Files\MetaTrader 5\terminal64.exe"
+          for ($i = 0; $i -lt 60; $i++) {
+            if (Test-Path $mt5Exe) {
+              Write-Host "MetaTrader 5 installed at: $mt5Exe"
+              break
+            }
+            Start-Sleep -Seconds 3
+          }
+          if (-not (Test-Path $mt5Exe)) {
+            Write-Error "MetaTrader 5 installation timed out."
+            exit 1
+          }
+          # Start MT5 terminal in background so Python MetaTrader5 IPC bridge connects cleanly
+          Start-Process -FilePath $mt5Exe -ArgumentList "/portable"
+          Start-Sleep -Seconds 12
+          echo "EXNESS_MT5_PATH=$mt5Exe" >> $env:GITHUB_ENV
+
+      - name: Run 24/7 Exness Demo MT5 Executor Loop
+        shell: pwsh
+        run: |
+          $minutes = if ("${{ github.event.inputs.session_minutes }}") { [int]"${{ github.event.inputs.session_minutes }}" } else { 330 }
+          if ($minutes -lt 1 -or $minutes -gt 330) {
+            Write-Error "session_minutes must be between 1 and 330 to stay within the safe handoff window."
+            exit 1
+          }
+          $deadline = (Get-Date).AddMinutes($minutes)
+          Write-Host "Starting Exness Demo MT5 Worker until $deadline UTC..."
+
+          $job = Start-Process -FilePath "python" -ArgumentList "mt5_executor/bot_worker.py" -NoNewWindow -PassThru
+          while ((Get-Date) -lt $deadline) {
+            if ($job.HasExited) {
+              if ($job.ExitCode -eq 1) {
+                Write-Error "bot_worker.py exited with critical safety code 1. Halting."
+                exit 1
+              }
+              Write-Warning "bot_worker.py exited ($($job.ExitCode)) — restarting in 5s..."
+              Start-Sleep -Seconds 5
+              $job = Start-Process -FilePath "python" -ArgumentList "mt5_executor/bot_worker.py" -NoNewWindow -PassThru
+            }
+            Start-Sleep -Seconds 10
+          }
+
+          Write-Host "Session window complete — handing off cleanly to next scheduled cloud cycle."
+          if (-not $job.HasExited) {
+            Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
+          }

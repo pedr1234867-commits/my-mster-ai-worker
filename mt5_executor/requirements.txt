@@ -1,0 +1,6 @@
+MetaTrader5>=5.0.45
+supabase>=2.9.0
+python-dotenv>=1.0.1
+cryptography>=43.0.1
+pandas>=2.2.2
+numpy>=1.26.4

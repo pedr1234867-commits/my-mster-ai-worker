@@ -1,0 +1,64 @@
+name: 24/7 Cloud AI Market Scanner & Cron Worker
+
+on:
+  schedule:
+    # Runs every 5 minutes 24/7/365 on GitHub-hosted Ubuntu runners (100% Free, Laptop Off)
+    - cron: "*/5 * * * *"
+  workflow_dispatch: # Allows manual 1-click trigger from GitHub Actions tab
+
+concurrency:
+  group: exness-ai-market-scanner
+  cancel-in-progress: false
+
+jobs:
+  trigger-ai-market-brain:
+    name: Trigger Vercel /api/worker/analyze & /api/tasks/cron
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - name: Verify GitHub Repository Secrets Configured
+        run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Missing APP_URL or CRON_SECRET in GitHub Repository Secrets (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+
+      - name: Ping 24/7 AI Market Brain (/api/worker/analyze)
+        run: |
+          CLEAN_URL="${APP_URL%/}"
+          echo "Triggering AI Market Analysis at ${CLEAN_URL}/api/worker/analyze ..."
+          HTTP_CODE=$(curl -sS -o /tmp/analyze_out.json -w "%{http_code}" \
+            --max-time 60 \
+            --retry 2 \
+            --retry-delay 3 \
+            -X POST "${CLEAN_URL}/api/worker/analyze" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json")
+
+          echo "HTTP Status: ${HTTP_CODE}"
+          cat /tmp/analyze_out.json | head -c 600
+          echo ""
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "::error::/api/worker/analyze returned HTTP ${HTTP_CODE}"
+            exit 1
+          fi
+
+      - name: Trigger Scheduled Personal AI Worker Tasks (/api/tasks/cron)
+        run: |
+          CLEAN_URL="${APP_URL%/}"
+          HTTP_CODE=$(curl -sS -o /tmp/tasks_out.json -w "%{http_code}" \
+            --max-time 45 \
+            -X POST "${CLEAN_URL}/api/tasks/cron" \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json")
+
+          echo "Tasks Cron HTTP Status: ${HTTP_CODE}"
+          cat /tmp/tasks_out.json | head -c 400
+          echo ""
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "::error::/api/tasks/cron returned HTTP ${HTTP_CODE}"
+            exit 1
+          fi

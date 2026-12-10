@@ -1,0 +1,439 @@
+export type TradingSymbol = "XAUUSD" | "EURUSD" | "GBPUSD" | "BTCUSD";
+export type Timeframe = "15m" | "1h";
+export type SignalDirection = "BUY" | "SELL" | "NEUTRAL";
+
+export type StrategyName =
+  | "EMA 20/50/200 + RSI Trend Pullback"
+  | "SMC Liquidity Sweep & FVG"
+  | "Bollinger + ATR Volatility Breakout"
+  | "Multi-Timeframe Confluence (H1 + M15 + M5)"
+  | "ICT London/NY Killzone Breakout"
+  | "Fibonacci 0.618-0.786 Golden Zone"
+  | "MACD + Momentum Divergence Sniper"
+  | "Supply & Demand Zone Rejection";
+
+export type StrategyShortCode =
+  | "EMA_RSI"
+  | "SMC_FVG"
+  | "BB_ATR"
+  | "MTF_3TF"
+  | "ICT_KILL"
+  | "FIB_GOLD"
+  | "MACD_DIV"
+  | "SD_ZONE";
+
+export interface StrategyVote {
+  name: StrategyName;
+  shortCode: StrategyShortCode;
+  direction: SignalDirection;
+  score: number;
+  triggered: boolean;
+  detail: string;
+}
+
+export interface StrategyLeaderboardRow {
+  rank: number;
+  name: StrategyName;
+  shortCode: StrategyShortCode;
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  priorityWeight: number;
+  badge: "TOP ALPHA" | "HIGH EDGE" | "ACTIVE" | "CALIBRATING";
+}
+
+export interface WorkerControlState {
+  id: number;
+  ai_worker_running: boolean;
+  demo_mode_locked: boolean;
+  emergency_close_all: boolean;
+  risk_per_trade_pct: number;
+  max_daily_loss_pct: number;
+  circuit_breaker_tripped: boolean;
+  account_login: string;
+  account_server: string;
+  trade_mode: "ACCOUNT_TRADE_MODE_DEMO";
+  balance: number;
+  equity: number;
+  day_start_equity: number;
+  margin_free: number;
+  todays_pnl_usd: number;
+  todays_pnl_pct: number;
+  win_rate_pct: number;
+  mt5_heartbeat_at: string | null;
+  ai_last_scan_at: string | null;
+  updated_at: string;
+}
+
+export interface AISignal {
+  id: string;
+  symbol: TradingSymbol;
+  timeframe: Timeframe;
+  direction: SignalDirection;
+  entry_price: number;
+  stop_loss: number;
+  take_profit: number;
+  atr_value: number;
+  rsi_14: number;
+  ema_20: number;
+  ema_50: number;
+  ema_200: number;
+  risk_reward: string;
+  confidence_score: number;
+  strategy_used?: string;
+  confluence_count?: number;
+  strategy_breakdown?: StrategyVote[];
+  rationale: string;
+  status: "PENDING" | "EXECUTED" | "SKIPPED" | "FILTERED" | "REJECTED" | "EXPIRED";
+  mt5_ticket: number | null;
+  executed_at: string | null;
+  created_at: string;
+}
+
+export interface OpenPosition {
+  ticket: number;
+  symbol: string;
+  mt5_symbol: string;
+  side: "BUY" | "SELL";
+  volume: number;
+  open_price: number;
+  current_price: number;
+  stop_loss: number;
+  take_profit: number;
+  profit_usd: number;
+  swap_usd: number;
+  magic_number: number;
+  comment: string;
+  strategy_used?: string;
+  opened_at: string;
+  synced_at: string;
+}
+
+export interface ClosedTrade {
+  ticket: number;
+  symbol: string;
+  side: "BUY" | "SELL";
+  volume: number;
+  entry_price: number;
+  close_price: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  pnl_usd: number;
+  pnl_pct: number;
+  result: "WIN" | "LOSS" | "BREAKEVEN";
+  strategy_used?: string;
+  close_reason: string;
+  opened_at: string;
+  closed_at: string;
+}
+
+export type TaskCategory =
+  | "MARKET_BRIEFING"
+  | "PRICE_ALERT"
+  | "ECOMMERCE_WEBHOOK"
+  | "DAILY_PNL_REPORT"
+  | "CUSTOM_AGENT";
+
+export interface AutomationTask {
+  id: string;
+  title: string;
+  category: TaskCategory;
+  schedule_cron: string;
+  target_channel: string;
+  webhook_url: string | null;
+  payload_config: Record<string, unknown>;
+  enabled: boolean;
+  last_run_at: string | null;
+  last_status: string;
+  last_output: string | null;
+  run_count: number;
+  created_at: string;
+}
+
+export interface WorkerLog {
+  id: string;
+  source:
+    | "AI_BRAIN"
+    | "MT5_EXECUTOR"
+    | "SECURITY"
+    | "TASK_WORKER"
+    | "EMERGENCY"
+    | "WEB_BUILDER"
+    | "LINK_INSPECTOR"
+    | "MK_MENTALITY"
+    | "MASTER_AGENT";
+  level: "INFO" | "SIGNAL" | "WARN" | "CRITICAL";
+  message: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export type MistakeSignatureCode =
+  | "COUNTER_TREND_WEAK_RSI"
+  | "LOW_CONFLUENCE_RANGE"
+  | "DEAD_ZONE_SESSION_TRAP"
+  | "OVEREXTENDED_BB_CHASE"
+  | "WINNING_EDGE_REINFORCED";
+
+export interface MkMentalityLesson {
+  id: string;
+  trade_id: number;
+  symbol: string;
+  side: "BUY" | "SELL";
+  strategy_used: string;
+  result: "WIN" | "LOSS";
+  pnl: number;
+  reason_why: string;
+  future_rule: string;
+  mistake_signature: string;
+  is_active_rule: boolean;
+  created_at: string;
+}
+
+export type AIBuilderProvider = "free_builtin" | "gemini" | "openai";
+export type StudioMode = "WEBSITE_BUILDER" | "TASK_ASSISTANT";
+
+export interface GeneratedFileItem {
+  path: string;
+  content: string;
+}
+
+export interface AgentAttachment {
+  name: string;
+  mimeType: string;
+  dataBase64?: string;
+  textContent?: string;
+  size: number;
+}
+
+export interface BuilderProjectRecord {
+  id: string;
+  name: string;
+  prompt: string;
+  provider: AIBuilderProvider;
+  model: string;
+  files: GeneratedFileItem[];
+  previewHtml: string;
+  repoFullName: string | null;
+  repoUrl: string | null;
+  vercelDeployUrl: string | null;
+  isPrivateRepo: boolean;
+  createdAt: string;
+}
+
+export interface AssistantResponseRecord {
+  id: string;
+  prompt: string;
+  category: "WEBSITE" | "SCRIPT" | "BUSINESS_ECOM" | "WORKFLOW";
+  providerUsed: string;
+  markdownOutput: string;
+  codeBlocks: Array<{ filename: string; language: string; content: string }>;
+  createdAt: string;
+}
+
+export interface SavedBuilderKeyStatus {
+  hasGeminiKey: boolean;
+  hasOpenaiKey: boolean;
+  hasGithubToken: boolean;
+  githubDefaultOwner: string | null;
+}
+
+export interface LinkInspectionItem {
+  text: string;
+  href: string;
+  kind: "link" | "button";
+}
+
+export interface LinkInspectionReport {
+  requestedUrl: string;
+  finalUrl: string;
+  redirectChain: Array<{ status: number; url: string }>;
+  httpStatus: number;
+  statusText: string;
+  contentType: string;
+  responseTimeMs: number;
+  isHttps: boolean;
+  sslSafety: {
+    grade: "SAFE_HTTPS" | "REDIRECTED_TO_HTTPS" | "INSECURE_HTTP" | "UNREACHABLE";
+    summary: string;
+    warnings: string[];
+  };
+  title: string;
+  metaDescription: string;
+  canonicalUrl: string | null;
+  ogImage: string | null;
+  linksCount: {
+    total: number;
+    internal: number;
+    external: number;
+    sampleLinks: Array<{ text: string; href: string }>;
+  };
+  allLinks: LinkInspectionItem[];
+  headings: Array<{ level: 1 | 2 | 3; text: string }>;
+  imageCount: number;
+  renderedMarkdown: string;
+  renderedSource: "jina_browser" | "raw_html_fallback";
+  renderedTruncated: boolean;
+  renderedError: string | null;
+  techStack: string[];
+  seoAudit: string[];
+  securityAudit: string[];
+  aiAudit: { summary: string; issues: string[]; improvements: string[]; provider: string; error?: string };
+  cleanTextExcerpt: string;
+  wordCount: number;
+  inspectedAt: string;
+}
+
+export type AgentExecutionStageId =
+  | "PLANNING"
+  | "CODEGEN"
+  | "LIVE_PREVIEW"
+  | "DEPLOY_PUSH";
+
+export interface AgentExecutionStage {
+  id: AgentExecutionStageId;
+  stepNumber: 1 | 2 | 3 | 4;
+  title: string;
+  status: "COMPLETED" | "RUNNING" | "SKIPPED" | "READY";
+  detail: string;
+  durationMs: number;
+}
+
+export interface AgentChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  mode: "BUILD_APP" | "TASK_AGENT" | "SELF_UPGRADE_WORKER";
+  selfUpgradeEnabled?: boolean;
+  providerUsed?: string;
+  stages?: AgentExecutionStage[];
+  filesCount?: number;
+  repoUrl?: string | null;
+  commitUrl?: string | null;
+  vercelDeployUrl?: string | null;
+  createdAt: string;
+}
+
+export interface AgentSessionRecord {
+  id: string;
+  title: string;
+  mode: "BUILD_APP" | "TASK_AGENT" | "SELF_UPGRADE_WORKER";
+  selfUpgradeEnabled: boolean;
+  targetRepo: string | null;
+  messages: AgentChatMessage[];
+  stages: AgentExecutionStage[];
+  files: GeneratedFileItem[];
+  previewHtml: string;
+  commitUrl: string | null;
+  vercelDeployUrl: string | null;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export type MkMemoryEntryType = "NOTE" | "DECISION" | "MISTAKE" | "LESSON" | "REVIEW";
+
+export interface MkMemoryEntry {
+  id: string;
+  entry_type: MkMemoryEntryType;
+  title: string;
+  content: string;
+  tags: string[]; // kaam, trading, personal, ecommerce
+  thinking_why: string;
+  risk_noted: string;
+  outcome_result: string;
+  lesson_learned: string;
+  ai_counter_view: string;
+  is_pinned_lesson: boolean;
+  created_at: string;
+}
+
+export interface MkLifeTask {
+  id: string;
+  title: string;
+  horizon: "TODAY" | "WEEK" | "MONTH";
+  project_name: string;
+  steps: Array<{ label: string; done: boolean }>;
+  deadline: string | null;
+  reminder_text: string | null;
+  night_review: string;
+  completed: boolean;
+  tags?: string[];
+  created_at: string;
+}
+
+export type MkEmotionTag =
+  | "CALM"
+  | "DAR_FEAR"
+  | "LALACH_GREED"
+  | "JALDBAZI_FOMO"
+  | "REVENGE";
+
+export interface MkManualTrade {
+  id: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  entry_price: number;
+  exit_price: number;
+  stop_loss: number;
+  position_size: number;
+  why_taken: string;
+  result: "OPEN" | "WIN" | "LOSS" | "BREAKEVEN";
+  pnl_usd: number;
+  emotion_tag: MkEmotionTag;
+  rule_followed: boolean;
+  lesson_review: string;
+  created_at: string;
+}
+
+export type MkEcomPlatform = "ETSY" | "AMAZON" | "SHOPIFY";
+export type MkEcomStatus = "IDEA" | "TESTING" | "BOUGHT" | "REJECTED";
+export type MkEcomVerdict = "TESTING" | "REPEAT_SCALE" | "STOP_KILL" | "ITERATE_FIX";
+
+export interface MkEcomProduct {
+  id: string;
+  product_name: string;
+  product_link: string;
+  category: string;
+  why_liked: string;
+  supplier_name: string;
+  supplier_rate: number;
+  competitor_price: number;
+  conviction_score: number; // 1-10
+  status: MkEcomStatus;
+  quantity_bought: number;
+  unit_product_cost: number;
+  shipping_customs_total: number;
+  packaging_total: number;
+  supplier_lesson: string;
+  platform: MkEcomPlatform;
+  selling_price: number;
+  landed_cost?: number;
+  ads_fees_total?: number;
+  listing_fee_per_unit: number;
+  platform_payment_fee_per_unit: number;
+  customer_shipping_per_unit: number;
+  ads_spend_total: number;
+  returns_refunds_total: number;
+  units_sold: number;
+  what_went_right: string;
+  what_went_wrong: string;
+  mistake_category: string;
+  next_change: string;
+  final_verdict: MkEcomVerdict;
+  ai_warning: string;
+  created_at: string;
+}
+
+export interface DashboardSnapshot {
+  storageMode: "SUPABASE_CONNECTED" | "SERVER_ENCRYPTED_MEMORY";
+  control: WorkerControlState;
+  openPositions: OpenPosition[];
+  tradeHistory: ClosedTrade[];
+  signals: AISignal[];
+  tasks: AutomationTask[];
+  logs: WorkerLog[];
+  mkLessons: MkMentalityLesson[];
+  strategyLeaderboard?: StrategyLeaderboardRow[];
+}

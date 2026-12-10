@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/worker/analyze",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/tasks/cron",
+      "schedule": "0 23 * * *"
+    }
+  ]
+}

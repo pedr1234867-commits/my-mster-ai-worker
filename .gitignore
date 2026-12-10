@@ -1,0 +1,35 @@
+# Dependencies & Caches
+node_modules/
+.npm/
+.cache/
+.local/
+.pnp
+.pnp.js
+
+# Next.js build output
+.next/
+out/
+build/
+dist/
+
+# Python virtualenvs & caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+mt5_executor/.venv/
+
+# Local Secrets & Environment Variables (NEVER COMMIT SECRETS)
+.env
+.env.*
+!.env.example
+mt5_executor/.env
+
+# Debug & OS files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+*.pem
+*.tsbuildinfo
+next-env.d.ts
