@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 350
     env:
-      DEMO_ONLY: ${{ secrets.DEMO_ONLY }}
+      DEMO_ONLY: true
       EXNESS_MT5_LOGIN: ${{ secrets.EXNESS_MT5_LOGIN }}
       EXNESS_MT5_PASSWORD: ${{ secrets.EXNESS_MT5_PASSWORD }}
       EXNESS_MT5_SERVER: ${{ secrets.EXNESS_MT5_SERVER }}
@@ -115,5 +115,6 @@ jobs:
           if (-not $job.HasExited) {
             Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
           }
+
 
 
