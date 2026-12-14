@@ -437,3 +437,4 @@ export interface DashboardSnapshot {
   mkLessons: MkMentalityLesson[];
   strategyLeaderboard?: StrategyLeaderboardRow[];
 }
+

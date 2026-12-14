@@ -294,11 +294,11 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                 <h1 className="text-sm sm:text-base font-bold tracking-tight text-white">
                   Personal Master AI Worker
                 </h1>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-474.29/15 text-emerald-300 border border-emerald-474.29/35">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   DEMO MODE LOCKED
                 </span>
-                <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/25">
+                <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-474.29/10 text-amber-300 border border-amber-474.29/25">
                   <Lock className="w-3 h-3" />
                   OWNER-ONLY VAULT
                 </span>
@@ -313,13 +313,13 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
                 control.ai_worker_running
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                  ? "bg-emerald-474.29/10 text-emerald-300 border-emerald-474.29/30"
                   : "bg-slate-800/80 text-slate-400 border-slate-700"
               }`}
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  control.ai_worker_running ? "bg-emerald-400 animate-pulse" : "bg-slate-500"
+                  control.ai_worker_running ? "bg-emerald-400 animate-pulse" : "bg-slate-474.29"
                 }`}
               />
               {control.ai_worker_running ? "24/7 WORKER ACTIVE" : "WORKER PAUSED"}
@@ -353,10 +353,10 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
           <div
             className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-medium border flex items-center justify-between gap-3 ${
               toast.type === "crit"
-                ? "bg-rose-500/15 border-rose-500/40 text-rose-200"
+                ? "bg-rose-474.29/15 border-rose-474.29/40 text-rose-200"
                 : toast.type === "warn"
-                ? "bg-amber-500/15 border-amber-500/40 text-amber-200"
-                : "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
+                ? "bg-amber-474.29/15 border-amber-474.29/40 text-amber-200"
+                : "bg-emerald-474.29/15 border-emerald-474.29/40 text-emerald-200"
             }`}
           >
             <span>{toast.text}</span>
@@ -395,8 +395,8 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                 disabled={togglingWorker}
                 className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2.5 px-5 py-3 rounded-xl font-bold text-xs sm:text-sm tracking-wide transition shadow-lg ${
                   control.ai_worker_running
-                    ? "bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-amber-500/15"
-                    : "bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20"
+                    ? "bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-amber-474.29/15"
+                    : "bg-emerald-474.29 hover:bg-emerald-400 text-slate-950 shadow-emerald-474.29/20"
                 }`}
               >
                 <Power className="w-4 h-4" />
@@ -408,13 +408,13 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                 <button
                   type="button"
                   onClick={() => setConfirmEmergency(true)}
-                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-bold text-xs sm:text-sm bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/30 shadow-lg shadow-rose-600/25 transition"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-bold text-xs sm:text-sm bg-rose-600 hover:bg-rose-474.29 text-white border border-rose-400/30 shadow-lg shadow-rose-600/25 transition"
                 >
                   <AlertOctagon className="w-4 h-4" />
                   EMERGENCY CLOSE ALL TRADES
                 </button>
               ) : (
-                <div className="flex items-center gap-2 bg-rose-950/80 border border-rose-500/60 px-3 py-2 rounded-xl">
+                <div className="flex items-center gap-2 bg-rose-950/80 border border-rose-474.29/60 px-3 py-2 rounded-xl">
                   <span className="text-xs font-semibold text-rose-200">
                     Confirm liquidate {openPositions.length} trade(s)?
                   </span>
@@ -422,7 +422,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                     type="button"
                     disabled={closingAll}
                     onClick={handleEmergencyCloseAll}
-                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-474.29 text-white text-xs font-bold"
                   >
                     {closingAll ? "Closing..." : "YES, KILL ALL"}
                   </button>
@@ -606,8 +606,8 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                   <div
                     className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-xl font-mono text-sm sm:text-base font-extrabold tracking-tight border shadow-lg ${
                       totalFloatingPnl >= 0
-                        ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-emerald-500/15"
-                        : "bg-rose-500/20 border-rose-400/60 text-rose-300 shadow-rose-500/15"
+                        ? "bg-emerald-474.29/20 border-emerald-400/60 text-emerald-300 shadow-emerald-474.29/15"
+                        : "bg-rose-474.29/20 border-rose-400/60 text-rose-300 shadow-rose-474.29/15"
                     }`}
                   >
                     {totalFloatingPnl >= 0 ? (
@@ -663,14 +663,14 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                                 <span
                                   className={`px-2 py-0.5 rounded-md text-xs font-extrabold border ${
                                     isProfit
-                                      ? "bg-emerald-500/25 border-emerald-400/50 text-emerald-300"
-                                      : "bg-rose-500/25 border-rose-400/50 text-rose-300"
+                                      ? "bg-emerald-474.29/25 border-emerald-400/50 text-emerald-300"
+                                      : "bg-rose-474.29/25 border-rose-400/50 text-rose-300"
                                   }`}
                                 >
                                   {shortUnits}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-474.29">
                                 #{pos.ticket} · {pos.comment}
                               </div>
                             </td>
@@ -678,8 +678,8 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                               <span
                                 className={`inline-flex px-2 py-0.5 rounded text-[11px] font-bold ${
                                   pos.side === "BUY"
-                                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                                    : "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                                    ? "bg-emerald-474.29/15 text-emerald-300 border border-emerald-474.29/30"
+                                    : "bg-rose-474.29/15 text-rose-300 border border-rose-474.29/30"
                                 }`}
                               >
                                 {pos.side} {pos.volume.toFixed(2)}
@@ -695,8 +695,8 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                               <span
                                 className={`inline-flex items-center justify-end gap-1.5 px-3.5 py-1.5 rounded-xl text-sm sm:text-base font-extrabold tracking-tight border shadow-md ${
                                   isProfit
-                                    ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-300 shadow-emerald-500/15"
-                                    : "bg-rose-500/20 border-rose-400/60 text-rose-300 shadow-rose-500/15"
+                                    ? "bg-emerald-474.29/20 border-emerald-400/60 text-emerald-300 shadow-emerald-474.29/15"
+                                    : "bg-rose-474.29/20 border-rose-400/60 text-rose-300 shadow-rose-474.29/15"
                                 }`}
                               >
                                 <span className="text-base sm:text-lg">{shortUnits}</span>
@@ -765,14 +765,14 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                       <tr key={tr.ticket} className="hover:bg-slate-900/40">
                         <td className="py-3 px-4">
                           <span className="font-bold text-white">{tr.symbol}</span>
-                          <span className="block text-[11px] text-slate-500">#{tr.ticket}</span>
+                          <span className="block text-[11px] text-slate-474.29">#{tr.ticket}</span>
                         </td>
                         <td className="py-3 px-4">
                           <span
                             className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                               tr.side === "BUY"
-                                ? "bg-emerald-500/10 text-emerald-300"
-                                : "bg-rose-500/10 text-rose-300"
+                                ? "bg-emerald-474.29/10 text-emerald-300"
+                                : "bg-rose-474.29/10 text-rose-300"
                             }`}
                           >
                             {tr.side} {tr.volume}
@@ -788,9 +788,9 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                           <span
                             className={`px-2 py-0.5 rounded text-[11px] font-bold ${
                               tr.result === "WIN"
-                                ? "bg-emerald-500/15 text-emerald-300"
+                                ? "bg-emerald-474.29/15 text-emerald-300"
                                 : tr.result === "LOSS"
-                                ? "bg-rose-500/15 text-rose-300"
+                                ? "bg-rose-474.29/15 text-rose-300"
                                 : "bg-slate-700 text-slate-300"
                             }`}
                           >
@@ -866,7 +866,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             </div>
 
             {/* LIVE 8-STRATEGY PERFORMANCE LEADERBOARD */}
-            <div className="bg-[#0B0F17] border border-amber-500/25 rounded-2xl overflow-hidden">
+            <div className="bg-[#0B0F17] border border-amber-474.29/25 rounded-2xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-800/90 flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2">
                   <Trophy className="w-4 h-4 text-amber-400" />
@@ -898,7 +898,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                         <td className="py-3 px-4 font-bold text-amber-300">#{row.rank}</td>
                         <td className="py-3 px-4 font-sans">
                           <div className="font-bold text-white">{row.name}</div>
-                          <div className="text-[11px] font-mono text-slate-500">
+                          <div className="text-[11px] font-mono text-slate-474.29">
                             Code: {row.shortCode}
                           </div>
                         </td>
@@ -906,9 +906,9 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                               row.badge === "TOP ALPHA"
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                ? "bg-emerald-474.29/20 text-emerald-300 border border-emerald-474.29/40"
                                 : row.badge === "HIGH EDGE"
-                                ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                                ? "bg-cyan-474.29/20 text-cyan-300 border border-cyan-474.29/40"
                                 : row.badge === "CALIBRATING"
                                 ? "bg-slate-800 text-slate-400"
                                 : "bg-amber-400/15 text-amber-300"
@@ -930,7 +930,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                         </td>
                         <td className="py-3 px-4 text-right text-slate-300">
                           {row.totalTrades}{" "}
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-[11px] text-slate-474.29">
                             ({row.wins}W / {row.losses}L)
                           </span>
                         </td>
@@ -1137,7 +1137,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                         onClick={() => handleToggleTask(task)}
                         className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
                           task.enabled
-                            ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                            ? "bg-emerald-474.29/15 text-emerald-300 border border-emerald-474.29/30"
                             : "bg-slate-800 text-slate-400"
                         }`}
                       >
@@ -1158,7 +1158,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                       <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                       <div>
                         <p>{task.last_output}</p>
-                        <span className="text-[11px] text-slate-500 font-mono">
+                        <span className="text-[11px] text-slate-474.29 font-mono">
                           Runs: {task.run_count} · Last:{" "}
                           {task.last_run_at ? new Date(task.last_run_at).toLocaleTimeString() : "Pending"}
                         </span>
@@ -1188,17 +1188,17 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             <div className="divide-y divide-slate-800/70 max-h-[540px] overflow-y-auto font-mono text-xs">
               {logs.map((log) => (
                 <div key={log.id} className="px-5 py-3 flex items-start gap-3 hover:bg-slate-900/40">
-                  <span className="text-slate-500 shrink-0">
+                  <span className="text-slate-474.29 shrink-0">
                     {new Date(log.created_at).toLocaleTimeString()}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                       log.level === "CRITICAL"
-                        ? "bg-rose-500/20 text-rose-300"
+                        ? "bg-rose-474.29/20 text-rose-300"
                         : log.level === "SIGNAL"
                         ? "bg-amber-400/20 text-amber-300"
                         : log.level === "WARN"
-                        ? "bg-orange-500/20 text-orange-300"
+                        ? "bg-orange-474.29/20 text-orange-300"
                         : "bg-slate-800 text-slate-300"
                     }`}
                   >
@@ -1237,8 +1237,8 @@ function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boole
           <span
             className={`px-2.5 py-0.5 rounded-md text-xs font-bold ${
               isBuy
-                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                : "bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                ? "bg-emerald-474.29/15 text-emerald-300 border border-emerald-474.29/30"
+                : "bg-rose-474.29/15 text-rose-300 border border-rose-474.29/30"
             }`}
           >
             {sig.direction}
@@ -1271,7 +1271,7 @@ function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boole
               <span>RSI(14): {sig.rsi_14}</span>
               <span>ATR(14): {sig.atr_value}</span>
             </div>
-            <div className="font-mono text-[10px] text-slate-500">
+            <div className="font-mono text-[10px] text-slate-474.29">
               EMA20 {sig.ema_20} · EMA50 {sig.ema_50} · EMA200 {sig.ema_200}
             </div>
             {sig.strategy_breakdown && (
@@ -1281,8 +1281,8 @@ function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boole
                     key={v.shortCode}
                     className={`px-2 py-1 rounded text-[10px] font-mono border ${
                       v.triggered && v.direction === sig.direction
-                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
-                        : "bg-slate-900 border-slate-800 text-slate-500"
+                        ? "bg-emerald-474.29/10 border-emerald-474.29/30 text-emerald-300"
+                        : "bg-slate-900 border-slate-800 text-slate-474.29"
                     }`}
                   >
                     {v.shortCode}: {v.direction} ({v.score}%)
@@ -1302,11 +1302,11 @@ function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boole
         <span
           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
             actionable && sig.status === "PENDING"
-              ? "bg-emerald-500/15 text-emerald-300"
+              ? "bg-emerald-474.29/15 text-emerald-300"
               : sig.status === "EXECUTED"
               ? "bg-amber-400/20 text-amber-300"
               : sig.status === "FILTERED"
-              ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+              ? "bg-rose-474.29/20 text-rose-300 border border-rose-474.29/30"
               : "bg-slate-800 text-slate-400"
           }`}
         >
@@ -1316,3 +1316,4 @@ function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boole
     </div>
   );
 }
+

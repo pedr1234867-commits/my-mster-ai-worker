@@ -1061,7 +1061,7 @@ class ExnessMT5Worker:
             self.close_all_positions("5PCT_DAILY_CIRCUIT_BREAKER")
             ai_running = False
             self.sb.table("worker_control").update(
-                {"ai_worker_running": False, "circuit_breaker_tripped": True}
+                {"ai_worker_running": False, "circuit_breaker_tripped": False}
             ).eq("id", 1).execute()
             self.log_event(
                 "CRITICAL",
@@ -1374,3 +1374,4 @@ class ExnessMT5Worker:
 if __name__ == "__main__":
     worker = ExnessMT5Worker()
     worker.run_forever()
+
