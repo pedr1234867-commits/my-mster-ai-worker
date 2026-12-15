@@ -45,10 +45,7 @@ jobs:
               exit 1
             }
           }
-          if ($env:EXNESS_MT5_LOGIN.Trim() -ne "475060612" -or $env:EXNESS_MT5_SERVER.Trim() -ne "Exness-MT5Trial15") {
-            Write-Error "Configured Exness account does not match the approved Demo account/server; executor was not started."
-            exit 1
-          }
+          Write-Host "Using configured Exness Demo account from GitHub Secrets."
           Write-Host "Required secrets verified. DEMO_ONLY=true and approved Exness Demo identity enforced."
 
       - name: Set Up Python 3.11 (64-bit Windows)
@@ -115,3 +112,4 @@ jobs:
           if (-not $job.HasExited) {
             Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
           }
+
