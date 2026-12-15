@@ -64,22 +64,8 @@ jobs:
         shell: pwsh
         run: |
           $installer = "$env:RUNNER_TEMP\mt5setup.exe"
-          Invoke-WebRequest -Uri "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" -OutFile $installer
-          $proc = Start-Process -FilePath $installer -ArgumentList "/auto" -PassThru
-          $mt5Exe = "C:\Program Files\MetaTrader 5\terminal64.exe"
-          for ($i = 0; $i -lt 60; $i++) {
-            if (Test-Path $mt5Exe) {
-              Write-Host "MetaTrader 5 installed at: $mt5Exe"
-              break
-            }
-            Start-Sleep -Seconds 3
-          }
-          if (-not (Test-Path $mt5Exe)) {
-            Write-Error "MetaTrader 5 installation timed out."
-            exit 1
-          }
-          # Start MT5 terminal in background so Python MetaTrader5 IPC bridge connects cleanly
-          Get-Process terminal64 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3; $cfgDir = "C:\Program Files\MetaTrader 5\config"; New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null; @("[Common]", "Login=$($env:EXNESS_MT5_LOGIN)", "Password=$($env:EXNESS_MT5_PASSWORD)", "Server=$($env:EXNESS_MT5_SERVER)", "KeepPrivate=1", "NewsEnable=0") | Set-Content "$cfgDir\common.ini"; Invoke-WebRequest -Uri "https://sysinternals.com" -OutFile "$env:RUNNER_TEMP\PsExec64.exe"; & "$env:RUNNER_TEMP\PsExec64.exe" -accepteula -i 1 -d $mt5Exe /portable "/config:$cfgDir\common.ini"
+          schtasks /Create /F /TN "MT5Session1" /SC ONCE /ST 23:59 /IT /TR "`"$mt5Exe`" /portable `"/config:$cfgDir\common.ini`""
+          schtasks /Run /TN "MT5Session1"
           Start-Sleep -Seconds 12
           echo "EXNESS_MT5_PATH=$mt5Exe" >> $env:GITHUB_ENV
 
