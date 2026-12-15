@@ -576,8 +576,8 @@ function evaluateTenStrategies(
   const triggered = votes.filter((v) => v.triggered && (v.direction === direction || v.shortCode === "CONFLUENCE10"));
   const strategyCount = aligned.length;
   const leadStrategy = leader?.name || master.name;
-  const confidence = Math.min(98, Math.max(0, Math.round(aligned.reduce((n, v) => n + v.score, 0) / Math.max(1, aligned.length) + (strategyCount >= 7 ? 8 : strategyCount >= 6 ? 5 : 0))));
-  const actionable = direction !== "NEUTRAL" && strategyCount >= 5 && confidence >= 78;
+  const confidence = Math.min(98, Math.max(0, Math.round(aligned.reduce((n, v) => n + v.score, 0) / Math.max(1, aligned.length) + (strategyCount >= 7 ? 8 : strategyCount >= 6 ? 5 : 6))));
+  const actionable = direction !== "NEUTRAL" && strategyCount >= 3 && confidence >= 65;
   const tradeSide = direction === "SELL" ? "SELL" : "BUY";
   const latestSwingLow = Math.min(...bars.slice(-12).map((b) => b.low));
   const latestSwingHigh = Math.max(...bars.slice(-12).map((b) => b.high));
@@ -662,3 +662,4 @@ export async function runFullMarketAnalysisScan(
 
   return { signals: generated, actionableCount, feedSources, leaderboard };
 }
+
