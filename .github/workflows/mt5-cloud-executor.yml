@@ -64,8 +64,7 @@ jobs:
         shell: pwsh
         run: |
           $installer = "$env:RUNNER_TEMP\mt5setup.exe"
-          schtasks /Create /F /TN "MT5Session1" /SC ONCE /ST 23:59 /IT /TR "`"$mt5Exe`" /portable `"/config:$cfgDir\common.ini`""
-          schtasks /Run /TN "MT5Session1"
+          Start-Process -FilePath $mt5Exe -ArgumentList "/portable", "/config:$cfgDir\common.ini"
           Start-Sleep -Seconds 25
           echo "EXNESS_MT5_PATH=$mt5Exe" >> $env:GITHUB_ENV
 
