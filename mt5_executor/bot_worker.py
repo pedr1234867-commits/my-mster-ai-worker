@@ -400,7 +400,7 @@ class ExnessMT5Worker:
             init_kwargs = {
                 "login": self.mt5_login,
                 "password": self.mt5_password,
-                "server": self.mt5_server, "timeout": 60000, "portable": True,
+                "server": self.mt5_server, "timeout": 60000,
             }
 
         initialized = (
@@ -1410,5 +1410,6 @@ class ExnessMT5Worker:
 if __name__ == "__main__":
     worker = ExnessMT5Worker()
     worker.run_forever()
+
 
 

@@ -79,7 +79,7 @@ jobs:
             exit 1
           }
           # Start MT5 terminal in background so Python MetaTrader5 IPC bridge connects cleanly
-          Write-Host "Letting Python MT5 bridge launch terminal cleanly with IPC timeout=60000"
+          taskkill /F /IM terminal64.exe 2>$null; Start-Sleep -Seconds 3; $cfgDir = "C:\Program Files\MetaTrader 5\config"; New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null; @("[Common]", "Login=$($env:EXNESS_MT5_LOGIN)", "Password=$($env:EXNESS_MT5_PASSWORD)", "Server=$($env:EXNESS_MT5_SERVER)", "KeepPrivate=1", "NewsEnable=0") | Set-Content "$cfgDir\common.ini"; Start-Process -FilePath $mt5Exe -ArgumentList "/portable", "/config:$cfgDir\common.ini"
           Start-Sleep -Seconds 12
           echo "EXNESS_MT5_PATH=$mt5Exe" >> $env:GITHUB_ENV
 
@@ -112,5 +112,6 @@ jobs:
           if (-not $job.HasExited) {
             Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
           }
+
 
 
