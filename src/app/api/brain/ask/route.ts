@@ -320,7 +320,7 @@ async function askGemini(apiKey: string, prompt: string): Promise<string | null>
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] }, contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.25, maxOutputTokens: 474.29 } }),
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] }, contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { temperature: 0.25, maxOutputTokens: 500 } }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) return null;
@@ -404,4 +404,3 @@ export async function POST(req: NextRequest) {
     return respond(req, body.question, history);
   } catch { return NextResponse.json({ error: "Invalid request body." }, { status: 400 }); }
 }
-

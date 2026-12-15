@@ -10,15 +10,17 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { ClosedTrade } from "@/types/system";
+import { ClosedTrade, MkMentalityLesson } from "@/types/system";
 
 type TimeWindow = "DAILY" | "WEEKLY" | "MONTHLY" | "ALL";
 
 interface TradeHistoryAnalyticsTabProps {
   trades: ClosedTrade[];
+  lessons: MkMentalityLesson[];
 }
 
-export default function TradeHistoryAnalyticsTab({ trades }: TradeHistoryAnalyticsTabProps) {
+export default function TradeHistoryAnalyticsTab({ trades, lessons }: TradeHistoryAnalyticsTabProps) {
+  const lessonByTradeId = useMemo(() => new Map(lessons.map((lesson) => [Number(lesson.trade_id), lesson])), [lessons]);
   const [windowFilter, setWindowFilter] = useState<TimeWindow>("MONTHLY");
   const [symbolFilter, setSymbolFilter] = useState<string>("ALL");
 
@@ -43,7 +45,7 @@ export default function TradeHistoryAnalyticsTab({ trades }: TradeHistoryAnalyti
       if (closedMs >= weekCutoff) weeklyTrades.push(tr);
       if (closedMs >= monthCutoff) monthlyTrades.push(tr);
 
-      const strat = tr.strategy_used || "Multi-Timeframe Confluence (H1 + M15)";
+      const strat = tr.strategy_used || "Unknown strategy (legacy record)";
       const cur = strategyPerf.get(strat) || { pnl: 0, count: 0, wins: 0 };
       cur.pnl = Number((cur.pnl + tr.pnl_usd).toFixed(2));
       cur.count += 1;
@@ -255,6 +257,8 @@ export default function TradeHistoryAnalyticsTab({ trades }: TradeHistoryAnalyti
                   <th className="py-3 px-4">Exit</th>
                   <th className="py-3 px-4">SL / TP</th>
                   <th className="py-3 px-4">Strategy Used</th>
+                  <th className="py-3 px-4">Win/Loss Reason</th>
+                  <th className="py-3 px-4">Future Prevention Rule</th>
                   <th className="py-3 px-4">Closed Time</th>
                   <th className="py-3 px-4 text-right">PnL ($)</th>
                 </tr>
@@ -289,8 +293,14 @@ export default function TradeHistoryAnalyticsTab({ trades }: TradeHistoryAnalyti
                     </td>
                     <td className="py-3.5 px-4 font-sans">
                       <span className="inline-block px-2.5 py-1 rounded-lg bg-amber-400/10 border border-amber-400/25 text-amber-200 text-xs font-semibold">
-                        {tr.strategy_used || "Multi-Timeframe Confluence (H1 + M15)"}
+                        {tr.strategy_used || "Unknown strategy (legacy record)"}
                       </span>
+                    </td>
+                    <td className="min-w-[260px] py-3.5 px-4 font-sans text-xs text-slate-300">
+                      {lessonByTradeId.get(Number(tr.ticket))?.reason_why || `${tr.result}: ${tr.symbol} ${tr.side}, P&L $${tr.pnl_usd.toFixed(2)}; entry ${tr.entry_price}, exit ${tr.close_price}. Recorded closure: ${tr.close_reason || "MT5 close reason not recorded"}. No verified deeper cause is available.`}
+                    </td>
+                    <td className="min-w-[260px] py-3.5 px-4 font-sans text-xs text-slate-300">
+                      {lessonByTradeId.get(Number(tr.ticket))?.future_rule || `No trade-specific lesson is linked yet. For the next ${tr.symbol} ${tr.side} setup, require a fresh candle-close confirmation, at least 5/9 aligned strategies, Mk clearance, and a hard stop; do not widen risk.`}
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-400">
                       <span className="inline-flex items-center gap-1">

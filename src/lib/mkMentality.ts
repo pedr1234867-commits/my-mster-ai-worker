@@ -3,99 +3,36 @@ import crypto from "crypto";
 import { AISignal, ClosedTrade, MkMentalityLesson } from "@/types/system";
 
 /**
- * Generates an institutional AI Post-Mortem lesson from a closed trade (WIN or LOSS).
+ * Generates an evidence-limited post-mortem for every closed trade (WIN, LOSS, or BREAKEVEN).
  * Assigns a deterministic `mistake_signature` on losses so `/api/worker/analyze`
  * and `bot_worker.py` can actively block matching bad market setups in the future.
  */
 export function buildLessonFromClosedTrade(
   trade: ClosedTrade
 ): Omit<MkMentalityLesson, "id" | "created_at"> {
-  const isWin = trade.pnl_usd >= 0;
-  const strategy = trade.strategy_used || "Multi-Timeframe Confluence (H1 + M15)";
-  const openHourUtc = new Date(trade.opened_at).getUTCHours();
-
-  if (isWin) {
-    return {
-      trade_id: trade.ticket,
-      symbol: trade.symbol,
-      side: trade.side,
-      strategy_used: strategy,
-      result: "WIN",
-      pnl: trade.pnl_usd,
-      reason_why: `${trade.symbol} ${trade.side} aligned with ${strategy}, respected dynamic 1.5x ATR Stop-Loss, and expanded cleanly into 1:2 RR Take-Profit (+$${trade.pnl_usd.toFixed(
-        2
-      )}).`,
-      future_rule: `Continue prioritizing ${trade.symbol} ${trade.side} setups when ≥3/4 strategies align during high-liquidity London/NY flow with clean EMA200 structure.`,
-      mistake_signature: `WINNING_EDGE_REINFORCED`,
-      is_active_rule: false,
-    };
-  }
-
-  // Classify specific root-cause mistake signature on LOSS trades
-  if (openHourUtc >= 21 || openHourUtc <= 1) {
-    return {
-      trade_id: trade.ticket,
-      symbol: trade.symbol,
-      side: trade.side,
-      strategy_used: strategy,
-      result: "LOSS",
-      pnl: trade.pnl_usd,
-      reason_why: `${trade.symbol} ${trade.side} entered during low-liquidity Rollover / Asian dead-zone (${openHourUtc}:00 UTC), causing a false break and stop-out (-$${Math.abs(
-        trade.pnl_usd
-      ).toFixed(2)}).`,
-      future_rule: `Block ${trade.symbol} entries during thin rollover liquidity (21:00–01:59 UTC) unless 4/4 confluence >= 90% confidence.`,
-      mistake_signature: `${trade.symbol}:DEAD_ZONE_SESSION_TRAP`,
-      is_active_rule: true,
-    };
-  }
-
-  if (strategy.includes("Bollinger")) {
-    return {
-      trade_id: trade.ticket,
-      symbol: trade.symbol,
-      side: trade.side,
-      strategy_used: strategy,
-      result: "LOSS",
-      pnl: trade.pnl_usd,
-      reason_why: `${trade.symbol} ${trade.side} chased a late Bollinger + ATR spike when RSI was already exhausted/overextended, resulting in mean-reversion into SL (-$${Math.abs(
-        trade.pnl_usd
-      ).toFixed(2)}).`,
-      future_rule: `Block ${trade.symbol} ${trade.side} breakouts when RSI(14) is overextended (>70 on BUY or <30 on SELL) far away from EMA20.`,
-      mistake_signature: `${trade.symbol}:${trade.side}:OVEREXTENDED_BB_CHASE`,
-      is_active_rule: true,
-    };
-  }
-
-  if (strategy.includes("EMA 20/50")) {
-    return {
-      trade_id: trade.ticket,
-      symbol: trade.symbol,
-      side: trade.side,
-      strategy_used: strategy,
-      result: "LOSS",
-      pnl: trade.pnl_usd,
-      reason_why: `${trade.symbol} ${trade.side} entered on an EMA 20/50 pullback while macro EMA200 trend or RSI momentum was counter-trend/weak, triggering 1% risk SL protection (-$${Math.abs(
-        trade.pnl_usd
-      ).toFixed(2)}).`,
-      future_rule: `Block ${trade.symbol} ${trade.side} if price is counter-trend to EMA200 or RSI(14) fails momentum confirmation (<45 on BUY or >55 on SELL).`,
-      mistake_signature: `${trade.symbol}:${trade.side}:COUNTER_TREND_WEAK_RSI`,
-      is_active_rule: true,
-    };
-  }
-
+  const isWin = trade.pnl_usd > 0;
+  const isBreakeven = trade.pnl_usd === 0 || trade.result === "BREAKEVEN";
+  const result = isWin ? "WIN" : isBreakeven ? "BREAKEVEN" : "LOSS";
+  const strategy = trade.strategy_used || "Unknown strategy (legacy record)";
+  const recordedClose = trade.close_reason?.trim() || "MT5 close trigger was not recorded";
+  const pnl = `${trade.pnl_usd < 0 ? "-" : "+"}$${Math.abs(trade.pnl_usd).toFixed(2)}`;
+  const reason = `${result}: ${trade.symbol} ${trade.side} ${pnl}; entry ${trade.entry_price}, exit ${trade.close_price}. Recorded MT5 close reason: ${recordedClose}. The stored trade row has no verified news/chop/slippage diagnosis, so none is inferred.`;
+  const signature = `${trade.symbol}:${trade.side}:REVIEW_REPEAT_AFTER_LOSS:${strategy.toUpperCase().replace(/[^A-Z0-9]+/g, "_").slice(0, 48)}`;
   return {
     trade_id: trade.ticket,
     symbol: trade.symbol,
     side: trade.side,
     strategy_used: strategy,
-    result: "LOSS",
+    result,
     pnl: trade.pnl_usd,
-    reason_why: `${trade.symbol} ${trade.side} entered inside a choppy consolidation range without full 4/4 multi-timeframe expansion (-$${Math.abs(
-      trade.pnl_usd
-    ).toFixed(2)}).`,
-    future_rule: `Block ${trade.symbol} ${trade.side} setups with weak confluence (<3/4 strategies or <80% confidence) inside tight consolidation.`,
-    mistake_signature: `${trade.symbol}:${trade.side}:LOW_CONFLUENCE_RANGE`,
-    is_active_rule: true,
+    reason_why: reason,
+    future_rule: isBreakeven
+      ? `No win/loss edge is established by this break-even ${trade.symbol} ${trade.side} ${strategy} trade. Require a fresh candle-close setup, at least 5/9 aligned strategies, Mk clearance, and an unchanged hard stop; do not increase risk to force a result.`
+      : isWin
+        ? `Winning record only: preserve the ${strategy} setup and its original risk plan; this is not a predictive guarantee.`
+        : `For 24 hours, pause another ${trade.symbol} ${trade.side} ${strategy} entry. After the pause, require a fresh candle-close confirmation, full 5/9-strategy agreement, and unchanged hard SL before re-entry. Do not widen risk.`,
+    mistake_signature: isBreakeven ? `${trade.symbol}:${trade.side}:BREAKEVEN_REVIEW_ONLY` : isWin ? `${trade.symbol}:${trade.side}:WIN_REVIEW_ONLY` : signature,
+    is_active_rule: !isWin && !isBreakeven,
   };
 }
 
@@ -122,6 +59,12 @@ export function matchActiveMistakeRule(
     const symbolMatches =
       sigCode.startsWith(`${signal.symbol}:`) || sigCode.startsWith("GLOBAL:");
     if (!symbolMatches) continue;
+
+    // Recent loss cooldown: block the same strategy/direction for 24h, then require a fresh setup.
+    if (sigCode.includes("REVIEW_REPEAT_AFTER_LOSS") && rule.side === signal.direction && rule.strategy_used === signal.strategy_used) {
+      const createdAt = Date.parse(rule.created_at);
+      if (Number.isFinite(createdAt) && nowUtc.getTime() - createdAt < 24 * 60 * 60 * 1000) return rule;
+    }
 
     // 1. Counter-Trend Weak RSI Trap
     if (sigCode.includes("COUNTER_TREND_WEAK_RSI")) {

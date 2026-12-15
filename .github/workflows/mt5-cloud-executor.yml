@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 350
     env:
-      DEMO_ONLY: true
+      DEMO_ONLY: ${{ secrets.DEMO_ONLY }}
       EXNESS_MT5_LOGIN: ${{ secrets.EXNESS_MT5_LOGIN }}
       EXNESS_MT5_PASSWORD: ${{ secrets.EXNESS_MT5_PASSWORD }}
       EXNESS_MT5_SERVER: ${{ secrets.EXNESS_MT5_SERVER }}
@@ -45,7 +45,7 @@ jobs:
               exit 1
             }
           }
-          if ($env:EXNESS_MT5_LOGIN.Trim() -eq "" -or $env:EXNESS_MT5_SERVER.Trim() -eq "") {
+          if ($env:EXNESS_MT5_LOGIN.Trim() -ne "475060612" -or $env:EXNESS_MT5_SERVER.Trim() -ne "Exness-MT5Trial15") {
             Write-Error "Configured Exness account does not match the approved Demo account/server; executor was not started."
             exit 1
           }
@@ -115,7 +115,3 @@ jobs:
           if (-not $job.HasExited) {
             Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
           }
-
-
-
-

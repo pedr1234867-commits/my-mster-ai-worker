@@ -3,6 +3,17 @@ export type Timeframe = "15m" | "1h";
 export type SignalDirection = "BUY" | "SELL" | "NEUTRAL";
 
 export type StrategyName =
+  | "Trend Following Strategy"
+  | "EMA Crossover Strategy"
+  | "EMA 21 Pullback Strategy"
+  | "Support & Resistance Strategy"
+  | "Breakout Strategy"
+  | "Breakout Retest Strategy"
+  | "RSI Strategy"
+  | "RSI Divergence Strategy"
+  | "Fibonacci Retracement Strategy"
+  | "Multi-Strategy Confluence Master"
+  // Preserve attribution for historical trades created by older worker versions.
   | "EMA 20/50/200 + RSI Trend Pullback"
   | "SMC Liquidity Sweep & FVG"
   | "Bollinger + ATR Volatility Breakout"
@@ -10,17 +21,21 @@ export type StrategyName =
   | "ICT London/NY Killzone Breakout"
   | "Fibonacci 0.618-0.786 Golden Zone"
   | "MACD + Momentum Divergence Sniper"
-  | "Supply & Demand Zone Rejection";
+  | "Supply & Demand Zone Rejection"
+  | "Unknown strategy (legacy record)";
 
 export type StrategyShortCode =
-  | "EMA_RSI"
-  | "SMC_FVG"
-  | "BB_ATR"
-  | "MTF_3TF"
-  | "ICT_KILL"
-  | "FIB_GOLD"
-  | "MACD_DIV"
-  | "SD_ZONE";
+  | "TREND_FOLLOW"
+  | "EMA_CROSS"
+  | "EMA21_PULLBACK"
+  | "SUPPORT_RESIST"
+  | "BREAKOUT"
+  | "BREAK_RETEST"
+  | "RSI_LEVEL"
+  | "RSI_DIVERGENCE"
+  | "FIB_618"
+  | "CONFLUENCE10"
+  | "EMA_RSI" | "SMC_FVG" | "BB_ATR" | "MTF_3TF" | "ICT_KILL" | "FIB_GOLD" | "MACD_DIV" | "SD_ZONE";
 
 export interface StrategyVote {
   name: StrategyName;
@@ -183,7 +198,7 @@ export interface MkMentalityLesson {
   symbol: string;
   side: "BUY" | "SELL";
   strategy_used: string;
-  result: "WIN" | "LOSS";
+  result: "WIN" | "LOSS" | "BREAKEVEN";
   pnl: number;
   reason_why: string;
   future_rule: string;
@@ -437,4 +452,3 @@ export interface DashboardSnapshot {
   mkLessons: MkMentalityLesson[];
   strategyLeaderboard?: StrategyLeaderboardRow[];
 }
-
