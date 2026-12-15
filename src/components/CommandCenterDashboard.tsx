@@ -44,6 +44,7 @@ import LinkOpenerTab from "@/components/LinkOpenerTab";
 import MkMentalityTab from "@/components/MkMentalityTab";
 import MkSecondBrainTab from "@/components/MkSecondBrainTab";
 import StrategyAcademy from "@/components/StrategyAcademy";
+import LiveAiMarketRadar from "@/components/LiveAiMarketRadar";
 
 interface CommandCenterDashboardProps {
   onLockedOut: () => void;
@@ -714,6 +715,9 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                 </div>
               )}
             </div>
+
+            {/* Full-width read-only neural market radar, immediately below open trades */}
+            <LiveAiMarketRadar />
 
             {/* Latest AI Signals Strip */}
             <div className="bg-[#0B0F17] border border-slate-800/90 rounded-2xl p-5">
