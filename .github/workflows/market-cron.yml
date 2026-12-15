@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
-      APP_URL: ${{ secrets.APP_URL }}
+      APP_URL: https://vercel.app
       CRON_SECRET: ${{ secrets.CRON_SECRET }}
     steps:
       - name: Verify GitHub Repository Secrets Configured
@@ -62,3 +62,4 @@ jobs:
             echo "::error::/api/tasks/cron returned HTTP ${HTTP_CODE}"
             exit 1
           fi
+
