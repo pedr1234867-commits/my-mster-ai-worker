@@ -6,4 +6,4 @@ RUN wget -q https://download.mql5.com/cdn/web/exness.technologies.ltd/mt5/exness
 WORKDIR /app
 COPY mt5_executor/ /app/mt5_executor/
 RUN wine C:\\Python38\\python.exe -m pip install --no-cache-dir MetaTrader5 supabase python-dotenv requests "cryptography==38.0.4"
-CMD ["sh","-c","rm -f /tmp/.X99-lock && Xvfb :99 -screen 0 1024x768x16 & sleep 2 && wine /root/.wine/drive_c/Python38/python.exe -m http.server ${PORT:-10000} & wine /root/.wine/drive_c/Python38/python.exe /app/mt5_executor/bot_worker.py"]
+CMD ["sh","-c","rm -f /tmp/.X99-lock && Xvfb :99 -screen 0 1024x768x16 & sleep 2 && wine /root/.wine/drive_c/Python38/python.exe -m http.server ${PORT:-10000} & wine /root/.wine/drive_c/Python38/python.exe -u /app/mt5_executor/bot_worker.py"]
