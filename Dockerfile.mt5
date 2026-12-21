@@ -1,0 +1,9 @@
+FROM ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive DISPLAY=:99 WINEPREFIX=/root/.wine WINEARCH=win64
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y wget curl xvfb wine64 wine32 cabextract && rm -rf /var/lib/apt/lists/*
+RUN wget -q https://python.org -O /tmp/py.exe && xvfb-run -a wine /tmp/py.exe /quiet InstallAllUsers=1 PrependPath=1 && rm /tmp/py.exe
+RUN wget -q https://mql5.com -O /tmp/mt5.exe && xvfb-run -a wine /tmp/mt5.exe /auto && sleep 20 && rm /tmp/mt5.exe
+WORKDIR /app
+COPY mt5_executor/ /app/mt5_executor/
+RUN xvfb-run -a wine python -m pip install --no-cache-dir MetaTrader5 supabase python-dotenv requests
+CMD ["sh","-c","Xvfb :99 -screen 0 1024x768x16 & sleep 2 && wine python -m http.server ${PORT:-10000} & wine python /app/mt5_executor/bot_worker.py"]
