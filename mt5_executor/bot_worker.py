@@ -234,7 +234,7 @@ class ExnessMT5Worker:
         if not supabase_url or not supabase_key:
             raise RuntimeError("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY in environment.")
 
-        self.sb: Client = create_client(supabase_url, supabase_key)
+        self.sb: Client = create_client(supabase_url.strip('"\' '), supabase_key.strip('"\' '))
 
         login_str = os.getenv("EXNESS_MT5_LOGIN", "0").strip()
         self.mt5_login: int = int(login_str) if login_str.isdigit() else 0
