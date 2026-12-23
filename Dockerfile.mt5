@@ -1,9 +1,9 @@
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive DISPLAY=:99 WINEPREFIX=/root/.wine WINEARCH=win64
-RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y wget unzip xvfb python3 wine64 wine32 && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /root/.wine/drive_c/Python38 && wget -q https://www.python.org/ftp/python/3.8.10/python-3.8.10-embed-amd64.zip -O /tmp/py.zip && unzip -q /tmp/py.zip -d /root/.wine/drive_c/Python38 && rm /tmp/py.zip && sed -i "s/#import site/import site/g" /root/.wine/drive_c/Python38/python38._pth && wget -q https://bootstrap.pypa.io/pip/3.8/get-pip.py -O /root/.wine/drive_c/Python38/get-pip.py && wine C:\\Python38\\python.exe C:\\Python38\\get-pip.py --no-warn-script-location
-RUN wget -q https://download.mql5.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe -O /tmp/mt5.exe && timeout 30 timeout 30 xvfb-run -a wine /tmp/mt5.exe /auto || true || true && sleep 20 && rm /tmp/mt5.exe
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y wget unzip curl python3 wine64 wine32 xvfb && rm -rf /var/lib/apt/lists/*
+RUN mkdir -p /root/.wine/drive_c/Python38 && wget -q https://python.org -O /tmp/py.zip && unzip -q /tmp/py.zip -d /root/.wine/drive_c/Python38 && rm /tmp/py.zip && sed -i "s/#import site/import site/g" /root/.wine/drive_c/Python38/python38._pth && wget -q https://pypa.io -O /root/.wine/drive_c/Python38/get-pip.py && wine C:\\Python38\\python.exe C:\\Python38\\get-pip.py --no-warn-script-location
+RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5" && wget -q https://github.com -O /tmp/mt5.zip && unzip -q /tmp/mt5.zip -d "/root/.wine/drive_c/Program Files/MetaTrader 5" && rm /tmp/mt5.zip
 WORKDIR /app
-COPY mt5_executor/ /app/mt5_executor/`nRUN chmod +x /app/mt5_executor/start.sh
-RUN wine C:\\Python38\\python.exe -m pip install --no-cache-dir MetaTrader5 supabase python-dotenv requests "cryptography==38.0.4"
+COPY mt5_executor/ /app/mt5_executor/
+RUN chmod +x /app/mt5_executor/start.sh && wine C:\\Python38\\python.exe -m pip install --no-cache-dir MetaTrader5 supabase python-dotenv requests "cryptography==38.0.4"
 CMD ["/app/mt5_executor/start.sh"]
