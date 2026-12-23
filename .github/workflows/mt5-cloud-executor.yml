@@ -45,8 +45,7 @@ jobs:
               exit 1
             }
           }
-          Write-Host "Using configured Exness Demo account from GitHub Secrets."
-          Write-Host "Required secrets verified. DEMO_ONLY=true and approved Exness Demo identity enforced."
+          Write-Host "All 6 encrypted secrets verified. DEMO_ONLY=true enforced."
 
       - name: Set Up Python 3.11 (64-bit Windows)
         uses: actions/setup-python@v5
@@ -64,18 +63,29 @@ jobs:
         shell: pwsh
         run: |
           $installer = "$env:RUNNER_TEMP\mt5setup.exe"
-          Start-Process -FilePath $mt5Exe -ArgumentList "/portable", "/config:$cfgDir\common.ini"
-          Start-Sleep -Seconds 25
+          Invoke-WebRequest -Uri "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe" -OutFile $installer
+          $proc = Start-Process -FilePath $installer -ArgumentList "/auto" -PassThru
+          $mt5Exe = "C:\Program Files\MetaTrader 5\terminal64.exe"
+          for ($i = 0; $i -lt 60; $i++) {
+            if (Test-Path $mt5Exe) {
+              Write-Host "MetaTrader 5 installed at: $mt5Exe"
+              break
+            }
+            Start-Sleep -Seconds 3
+          }
+          if (-not (Test-Path $mt5Exe)) {
+            Write-Error "MetaTrader 5 installation timed out."
+            exit 1
+          }
+          # Start MT5 terminal in background so Python MetaTrader5 IPC bridge connects cleanly
+          Start-Process -FilePath $mt5Exe -ArgumentList "/portable"
+          Start-Sleep -Seconds 12
           echo "EXNESS_MT5_PATH=$mt5Exe" >> $env:GITHUB_ENV
 
       - name: Run 24/7 Exness Demo MT5 Executor Loop
         shell: pwsh
         run: |
           $minutes = if ("${{ github.event.inputs.session_minutes }}") { [int]"${{ github.event.inputs.session_minutes }}" } else { 330 }
-          if ($minutes -lt 1 -or $minutes -gt 330) {
-            Write-Error "session_minutes must be between 1 and 330 to stay within the safe handoff window."
-            exit 1
-          }
           $deadline = (Get-Date).AddMinutes($minutes)
           Write-Host "Starting Exness Demo MT5 Worker until $deadline UTC..."
 
@@ -97,11 +107,3 @@ jobs:
           if (-not $job.HasExited) {
             Stop-Process -Id $job.Id -Force -ErrorAction SilentlyContinue
           }
-
-
-
-
-
-
-
-

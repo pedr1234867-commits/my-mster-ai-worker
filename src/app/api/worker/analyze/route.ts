@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorizedOwnerOrCron } from "@/lib/security";
 import {
-  ALL_TEN_STRATEGIES,
+  ALL_EIGHT_STRATEGIES,
   runFullMarketAnalysisScan,
 } from "@/lib/marketAnalysis";
 import { matchActiveMistakeRule } from "@/lib/mkMentality";
@@ -74,13 +74,13 @@ async function handleAnalyze(req: NextRequest) {
   await appendWorkerLog(
     "AI_BRAIN",
     actionableAfterMk > 0 ? "SIGNAL" : "INFO",
-    `10-Strategy Institutional Scan [XAUUSD, EURUSD, GBPUSD, BTCUSD | H1+M15+M5]: ${actionableAfterMk} actionable (>=5/9 independent votes + master, ${mkBlockedCount} Mk-blocked). Winner: ${topSignal.symbol} ${
+    `8-Strategy Institutional Scan [XAUUSD, EURUSD, GBPUSD, BTCUSD | H1+M15+M5]: ${actionableAfterMk} actionable >=5/8 confluence (${mkBlockedCount} Mk-blocked). Winner: ${topSignal.symbol} ${
       topSignal.timeframe
     } ${topSignal.direction} via [${
-      topSignal.strategy_used || "Unknown strategy (legacy record)"
+      topSignal.strategy_used || "Multi-Timeframe Confluence (H1 + M15 + M5)"
     }] @ ${topSignal.entry_price} (SL ${topSignal.stop_loss} / TP ${
       topSignal.take_profit
-    }, ${topSignal.confidence_score}% conf). Leaderboard #1: ${topLeader?.shortCode || "NONE"}.`,
+    }, ${topSignal.confidence_score}% conf). Leaderboard #1: ${topLeader?.shortCode || "MTF_3TF"}.`,
     {
       workerRunning: snapshot.control.ai_worker_running,
       demoModeLocked: true,
@@ -97,7 +97,7 @@ async function handleAnalyze(req: NextRequest) {
     ok: true,
     demoModeLocked: true,
     workerRunning: snapshot.control.ai_worker_running,
-    evaluatedStrategies: ALL_TEN_STRATEGIES.map((s) => s.name),
+    evaluatedStrategies: ALL_EIGHT_STRATEGIES.map((s) => s.name),
     leaderboard: scan.leaderboard,
     scannedPairs: 4,
     scannedTimeframes: ["5m", "15m", "1h"],

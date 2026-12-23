@@ -7,7 +7,10 @@
 }
 
 body {
-  background-color: #05070b;
+  background-color: #04060b;
+  background-image:
+    radial-gradient(circle at 18% 0%, rgba(251, 191, 36, 0.045), transparent 42%),
+    radial-gradient(circle at 85% 0%, rgba(34, 211, 238, 0.045), transparent 38%);
   color: #f3f4f6;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
@@ -15,6 +18,22 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.terminal-card {
+  background: linear-gradient(180deg, rgba(11, 16, 26, 0.96) 0%, rgba(7, 10, 18, 0.98) 100%);
+  border: 1px solid rgba(30, 41, 59, 0.92);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.72);
+}
+
+@keyframes pulseFast {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(1.18); }
+}
+
+.animate-pulse-fast {
+  animation: pulseFast 0.95s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  will-change: transform, opacity;
 }
 
 /* Subtle institutional scrollbar */

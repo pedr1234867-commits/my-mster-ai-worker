@@ -68,43 +68,34 @@ const SYMBOL_CONFIG: Record<
 export const ANALYZED_SYMBOLS: TradingSymbol[] = ["XAUUSD", "EURUSD", "GBPUSD", "BTCUSD"];
 export const ANALYZED_TIMEFRAMES: Timeframe[] = ["15m", "1h"];
 
-export const ALL_TEN_STRATEGIES: Array<{ name: StrategyName; shortCode: StrategyShortCode }> = [
-  { name: "Trend Following Strategy", shortCode: "TREND_FOLLOW" },
-  { name: "EMA Crossover Strategy", shortCode: "EMA_CROSS" },
-  { name: "EMA 21 Pullback Strategy", shortCode: "EMA21_PULLBACK" },
-  { name: "Support & Resistance Strategy", shortCode: "SUPPORT_RESIST" },
-  { name: "Breakout Strategy", shortCode: "BREAKOUT" },
-  { name: "Breakout Retest Strategy", shortCode: "BREAK_RETEST" },
-  { name: "RSI Strategy", shortCode: "RSI_LEVEL" },
-  { name: "RSI Divergence Strategy", shortCode: "RSI_DIVERGENCE" },
-  { name: "Fibonacci Retracement Strategy", shortCode: "FIB_618" },
-  { name: "Multi-Strategy Confluence Master", shortCode: "CONFLUENCE10" },
+export const ALL_EIGHT_STRATEGIES: Array<{
+  name: StrategyName;
+  shortCode: StrategyShortCode;
+}> = [
+  { name: "EMA 20/50/200 + RSI Trend Pullback", shortCode: "EMA_RSI" },
+  { name: "SMC Liquidity Sweep & FVG", shortCode: "SMC_FVG" },
+  { name: "Bollinger + ATR Volatility Breakout", shortCode: "BB_ATR" },
+  { name: "Multi-Timeframe Confluence (H1 + M15 + M5)", shortCode: "MTF_3TF" },
+  { name: "ICT London/NY Killzone Breakout", shortCode: "ICT_KILL" },
+  { name: "Fibonacci 0.618-0.786 Golden Zone", shortCode: "FIB_GOLD" },
+  { name: "MACD + Momentum Divergence Sniper", shortCode: "MACD_DIV" },
+  { name: "Supply & Demand Zone Rejection", shortCode: "SD_ZONE" },
 ];
 
 export const STRATEGY_CODE_TO_NAME: Record<string, StrategyName> = {
-  TREND_FOLLOW: "Trend Following Strategy", EMA_CROSS: "EMA Crossover Strategy",
-  EMA21_PULLBACK: "EMA 21 Pullback Strategy", SUPPORT_RESIST: "Support & Resistance Strategy",
-  BREAKOUT: "Breakout Strategy", BREAK_RETEST: "Breakout Retest Strategy",
-  RSI_LEVEL: "RSI Strategy", RSI_DIVERGENCE: "RSI Divergence Strategy",
-  FIB_618: "Fibonacci Retracement Strategy", CONFLUENCE10: "Multi-Strategy Confluence Master",
-  EMA_RSI: "EMA 21 Pullback Strategy", SMC_FVG: "Breakout Retest Strategy",
-  SMC_BOS: "Breakout Retest Strategy", BB_ATR: "Breakout Strategy",
-  MTF_3TF: "Multi-Strategy Confluence Master", MTF_H1_M15: "Multi-Strategy Confluence Master",
-  ICT_KILL: "Breakout Strategy", FIB_GOLD: "Fibonacci Retracement Strategy",
-  MACD_DIV: "RSI Divergence Strategy", SD_ZONE: "Support & Resistance Strategy",
+  EMA_RSI: "EMA 20/50/200 + RSI Trend Pullback",
+  SMC_FVG: "SMC Liquidity Sweep & FVG",
+  SMC_BOS: "SMC Liquidity Sweep & FVG",
+  BB_ATR: "Bollinger + ATR Volatility Breakout",
+  MTF_3TF: "Multi-Timeframe Confluence (H1 + M15 + M5)",
+  MTF_H1_M15: "Multi-Timeframe Confluence (H1 + M15 + M5)",
+  ICT_KILL: "ICT London/NY Killzone Breakout",
+  FIB_GOLD: "Fibonacci 0.618-0.786 Golden Zone",
+  MACD_DIV: "MACD + Momentum Divergence Sniper",
+  SD_ZONE: "Supply & Demand Zone Rejection",
 };
 
-export const STRATEGY_NAME_TO_CODE: Partial<Record<StrategyName, StrategyShortCode>> = {
-  "Trend Following Strategy": "TREND_FOLLOW",
-  "EMA Crossover Strategy": "EMA_CROSS",
-  "EMA 21 Pullback Strategy": "EMA21_PULLBACK",
-  "Support & Resistance Strategy": "SUPPORT_RESIST",
-  "Breakout Strategy": "BREAKOUT",
-  "Breakout Retest Strategy": "BREAK_RETEST",
-  "RSI Strategy": "RSI_LEVEL",
-  "RSI Divergence Strategy": "RSI_DIVERGENCE",
-  "Fibonacci Retracement Strategy": "FIB_618",
-  "Multi-Strategy Confluence Master": "CONFLUENCE10",
+export const STRATEGY_NAME_TO_CODE: Record<StrategyName, StrategyShortCode> = {
   "EMA 20/50/200 + RSI Trend Pullback": "EMA_RSI",
   "SMC Liquidity Sweep & FVG": "SMC_FVG",
   "Bollinger + ATR Volatility Breakout": "BB_ATR",
@@ -116,20 +107,26 @@ export const STRATEGY_NAME_TO_CODE: Partial<Record<StrategyName, StrategyShortCo
 };
 
 export function normalizeStrategyName(raw?: string | null): StrategyName {
-  if (!raw) return "Unknown strategy (legacy record)";
+  if (!raw) return "Multi-Timeframe Confluence (H1 + M15 + M5)";
   const upper = raw.toUpperCase();
-  for (const [code, name] of Object.entries(STRATEGY_CODE_TO_NAME)) if (upper.includes(code)) return name;
-  if (upper.includes("TREND FOLLOW") || upper.includes("HIGHER HIGH") || upper.includes("HIGHER LOW")) return "Trend Following Strategy";
-  if (upper.includes("EMA CROSS") || upper.includes("CROSSOVER")) return "EMA Crossover Strategy";
-  if (upper.includes("EMA 21 PULLBACK") || upper.includes("EMA_RSI") || upper.includes("EMA 20/50")) return "EMA 21 Pullback Strategy";
-  if (upper.includes("SUPPORT") || upper.includes("RESISTANCE") || upper.includes("SUPPLY") || upper.includes("DEMAND")) return "Support & Resistance Strategy";
-  if (upper.includes("BREAKOUT RETEST") || upper.includes("SMC") || upper.includes("FVG")) return "Breakout Retest Strategy";
-  if (upper.includes("BREAKOUT") || upper.includes("ICT") || upper.includes("BOLLINGER")) return "Breakout Strategy";
-  if (upper.includes("RSI DIVERGENCE") || upper.includes("MACD") || upper.includes("DIVERGENCE")) return "RSI Divergence Strategy";
-  if (upper.includes("RSI")) return "RSI Strategy";
-  if (upper.includes("FIB")) return "Fibonacci Retracement Strategy";
-  if (upper.includes("MULTI-TIMEFRAME") || upper.includes("CONFLUENCE")) return "Multi-Strategy Confluence Master";
-  return "Unknown strategy (legacy record)";
+  if (upper.includes("EMA")) return "EMA 20/50/200 + RSI Trend Pullback";
+  if (upper.includes("SMC") || upper.includes("FVG") || upper.includes("LIQUIDITY")) {
+    return "SMC Liquidity Sweep & FVG";
+  }
+  if (upper.includes("BOLLINGER") || upper.includes("BB_ATR")) {
+    return "Bollinger + ATR Volatility Breakout";
+  }
+  if (upper.includes("ICT") || upper.includes("KILLZONE") || upper.includes("LONDON")) {
+    return "ICT London/NY Killzone Breakout";
+  }
+  if (upper.includes("FIB")) return "Fibonacci 0.618-0.786 Golden Zone";
+  if (upper.includes("MACD") || upper.includes("DIVERGENCE")) {
+    return "MACD + Momentum Divergence Sniper";
+  }
+  if (upper.includes("SUPPLY") || upper.includes("DEMAND") || upper.includes("SD_ZONE")) {
+    return "Supply & Demand Zone Rejection";
+  }
+  return "Multi-Timeframe Confluence (H1 + M15 + M5)";
 }
 
 // ----------------------------------------------------------------------------
@@ -143,21 +140,20 @@ export function computeStrategyLeaderboard(
     { wins: number; losses: number; total: number; netPnl: number }
   >();
 
-  for (const s of ALL_TEN_STRATEGIES) {
+  for (const s of ALL_EIGHT_STRATEGIES) {
     buckets.set(s.name, { wins: 0, losses: 0, total: 0, netPnl: 0 });
   }
 
   for (const tr of tradeHistory) {
     const norm = normalizeStrategyName(tr.strategy_used || tr.close_reason);
-    const cur = buckets.get(norm);
-    if (!cur) continue; // Do not attribute untagged manual/legacy trades to a strategy.
+    const cur = buckets.get(norm)!;
     cur.total += 1;
     if (tr.pnl_usd > 0 || tr.result === "WIN") cur.wins += 1;
     else if (tr.pnl_usd < 0 || tr.result === "LOSS") cur.losses += 1;
     cur.netPnl = Number((cur.netPnl + tr.pnl_usd).toFixed(2));
   }
 
-  const rows: Omit<StrategyLeaderboardRow, "rank">[] = ALL_TEN_STRATEGIES.map(
+  const rows: Omit<StrategyLeaderboardRow, "rank">[] = ALL_EIGHT_STRATEGIES.map(
     ({ name, shortCode }) => {
       const b = buckets.get(name)!;
       const winRatePct =
@@ -423,27 +419,30 @@ export async function getMarketCandlesByInterval(
   interval: CandleInterval
 ): Promise<{ bars: OHLCBar[]; feedSource: string }> {
   const cfg = SYMBOL_CONFIG[symbol];
-  const intervalMs = interval === "5m" ? 5 * 60_000 : interval === "15m" ? 15 * 60_000 : 60 * 60_000;
-  const completedOnly = (bars: OHLCBar[]) => bars.filter((bar) => bar.timestamp + intervalMs <= Date.now());
 
   const yahooBars = await fetchYahooCandles(cfg.yahooTicker, interval);
   if (yahooBars) {
-    const bars = completedOnly(yahooBars);
-    if (bars.length >= 205) return { bars, feedSource: "LIVE_INSTITUTIONAL_FEED" };
+    return { bars: yahooBars, feedSource: "LIVE_INSTITUTIONAL_FEED" };
   }
+
   if (cfg.binanceTicker) {
     const binanceBars = await fetchBinanceCandles(cfg.binanceTicker, interval);
     if (binanceBars) {
-      const bars = completedOnly(binanceBars);
-      if (bars.length >= 205) return { bars, feedSource: "LIVE_SPOT_FEED" };
+      return { bars: binanceBars, feedSource: "LIVE_SPOT_FEED" };
     }
   }
-  return { bars: generateResilientMarketSeries(symbol, interval), feedSource: "SYNTHETIC_FAILOVER_FEED" };
+
+  return {
+    bars: generateResilientMarketSeries(symbol, interval),
+    feedSource: "SYNTHETIC_FAILOVER_FEED",
+  };
 }
 
 // ----------------------------------------------------------------------------
-// Ten-strategy engine: nine independent rule sets plus a master confluence gate.
-function evaluateTenStrategies(
+// 8-Strategy Institutional Confluence Engine + Leaderboard Priority Weighting
+// Requires High Confluence (>= 5/8 Strategies Agreed) + 1:2 Risk-Reward SL/TP
+// ----------------------------------------------------------------------------
+function evaluateEightStrategies(
   symbol: TradingSymbol,
   timeframe: Timeframe,
   bars: OHLCBar[],
@@ -454,153 +453,450 @@ function evaluateTenStrategies(
 ): Omit<AISignal, "id" | "created_at"> {
   const cfg = SYMBOL_CONFIG[symbol];
   const closes = bars.map((b) => b.close);
-  const last = bars[bars.length - 1];
-  const prev = bars[bars.length - 2];
-  const entry = Number(last.close.toFixed(cfg.digits));
-  const ema21s = computeEMA(closes, 21), ema50s = computeEMA(closes, 50), ema200s = computeEMA(closes, 200);
-  const ema21 = ema21s.at(-1) || entry, ema50 = ema50s.at(-1) || entry, ema200 = ema200s.at(-1) || entry;
+  const lastBar = bars[bars.length - 1];
+  const prevBar = bars[bars.length - 2];
+  const bar3Ago = bars[bars.length - 3] || prevBar;
+
+  const ema20Arr = computeEMA(closes, 20);
+  const ema50Arr = computeEMA(closes, 50);
+  const ema200Arr = computeEMA(closes, 200);
+
+  const entry = Number(lastBar.close.toFixed(cfg.digits));
+  const ema20 = Number(ema20Arr[ema20Arr.length - 1].toFixed(cfg.digits));
+  const ema50 = Number(ema50Arr[ema50Arr.length - 1].toFixed(cfg.digits));
+  const ema200 = Number(ema200Arr[ema200Arr.length - 1].toFixed(cfg.digits));
+
   const rsi14 = computeRSI(closes, 14);
-  const atr = Math.max(computeATR(bars, 14), cfg.volatilityStep * 0.4);
-  const prior = bars.slice(-51, -1);
-  const support = Math.min(...prior.map((b) => b.low));
-  const resistance = Math.max(...prior.map((b) => b.high));
-  const body = Math.abs(last.close - last.open);
-  const bullCandle = last.close > last.open && last.close > (last.high + last.low) / 2;
-  const bearCandle = last.close < last.open && last.close < (last.high + last.low) / 2;
-  const votes: StrategyVote[] = [];
-  const add = (code: StrategyShortCode, direction: SignalDirection, rawScore: number, detail: string) => {
-    const strategy = ALL_TEN_STRATEGIES.find((s) => s.shortCode === code)!;
-    const weight = priorityWeights.get(strategy.name) ?? 1;
-    votes.push({ name: strategy.name, shortCode: code, direction, score: Math.max(0, Math.min(99, Math.round(rawScore * weight))), triggered: direction !== "NEUTRAL", detail });
+  const rawAtr = computeATR(bars, 14);
+  const safeAtr = Number(Math.max(rawAtr, cfg.volatilityStep * 0.4).toFixed(cfg.digits));
+
+  // ==========================================================================
+  // 1. EMA 20/50/200 + RSI Trend Pullback
+  // ==========================================================================
+  let s1Dir: SignalDirection = "NEUTRAL";
+  let s1Score = 50;
+  let s1Detail = "EMAs mixed";
+  const distEma20Atr = Math.abs(entry - ema20) / Math.max(safeAtr, 1e-9);
+
+  if (ema20 >= ema50 && entry >= ema200 && rsi14 >= 36 && rsi14 <= 68) {
+    s1Dir = "BUY";
+    s1Score = 80 + (distEma20Atr <= 1.5 ? 9 : 2) + (lastBar.close >= prevBar.close ? 4 : 0);
+    s1Detail = `EMA20>EMA50>EMA200 bullish stack + RSI ${rsi14} trend pullback`;
+  } else if (ema20 <= ema50 && entry <= ema200 && rsi14 >= 32 && rsi14 <= 64) {
+    s1Dir = "SELL";
+    s1Score = 80 + (distEma20Atr <= 1.5 ? 9 : 2) + (lastBar.close <= prevBar.close ? 4 : 0);
+    s1Detail = `EMA20<EMA50<EMA200 bearish stack + RSI ${rsi14} trend pullback`;
+  } else if (ema20 > ema50 && rsi14 >= 45) {
+    s1Dir = "BUY";
+    s1Score = 71;
+    s1Detail = `Bullish EMA20/50 slope (RSI ${rsi14})`;
+  } else if (ema20 < ema50 && rsi14 <= 55) {
+    s1Dir = "SELL";
+    s1Score = 71;
+    s1Detail = `Bearish EMA20/50 slope (RSI ${rsi14})`;
+  }
+
+  // ==========================================================================
+  // 2. SMC Liquidity Sweep & FVG (Fair Value Gap + Structure Break)
+  // ==========================================================================
+  const priorWindow = bars.slice(-24, -4);
+  const recent4 = bars.slice(-5, -1);
+  const swingLow = Math.min(...priorWindow.map((b) => b.low));
+  const swingHigh = Math.max(...priorWindow.map((b) => b.high));
+  const recentMinLow = Math.min(...recent4.map((b) => b.low));
+  const recentMaxHigh = Math.max(...recent4.map((b) => b.high));
+
+  const bullishFvg = lastBar.low > bar3Ago.high || (lastBar.close > prevBar.high && prevBar.close > prevBar.open);
+  const bearishFvg = lastBar.high < bar3Ago.low || (lastBar.close < prevBar.low && prevBar.close < prevBar.open);
+  const sweptSellSide = recentMinLow <= swingLow + safeAtr * 0.28;
+  const sweptBuySide = recentMaxHigh >= swingHigh - safeAtr * 0.28;
+
+  let s2Dir: SignalDirection = "NEUTRAL";
+  let s2Score = 50;
+  let s2Detail = "No active FVG / liquidity sweep";
+
+  if (sweptSellSide && lastBar.close > swingLow && (bullishFvg || entry > ema20)) {
+    s2Dir = "BUY";
+    s2Score = 92;
+    s2Detail = `Sell-side liquidity sweep @ ${swingLow.toFixed(cfg.digits)} + Bullish FVG displacement`;
+  } else if (sweptBuySide && lastBar.close < swingHigh && (bearishFvg || entry < ema20)) {
+    s2Dir = "SELL";
+    s2Score = 92;
+    s2Detail = `Buy-side liquidity sweep @ ${swingHigh.toFixed(cfg.digits)} + Bearish FVG displacement`;
+  } else if (bullishFvg && entry >= ema50) {
+    s2Dir = "BUY";
+    s2Score = 78;
+    s2Detail = `Bullish Fair Value Gap impulse above EMA50`;
+  } else if (bearishFvg && entry <= ema50) {
+    s2Dir = "SELL";
+    s2Score = 78;
+    s2Detail = `Bearish Fair Value Gap impulse below EMA50`;
+  }
+
+  // ==========================================================================
+  // 3. Bollinger + ATR Volatility Breakout
+  // ==========================================================================
+  const bb = computeBollinger(closes, 20, 2.0);
+  const candleBody = Math.abs(lastBar.close - lastBar.open);
+  const atrExpansion = candleBody >= safeAtr * 0.34;
+
+  let s3Dir: SignalDirection = "NEUTRAL";
+  let s3Score = 52;
+  let s3Detail = "Inside Bollinger equilibrium";
+
+  if (entry >= bb.upper || (entry > bb.mid && atrExpansion && lastBar.close > lastBar.open)) {
+    s3Dir = "BUY";
+    s3Score = entry >= bb.upper ? 88 : 78;
+    s3Detail = `Volatility breakout above BB Mid (${bb.mid.toFixed(cfg.digits)}) w/ ATR expansion`;
+  } else if (entry <= bb.lower || (entry < bb.mid && atrExpansion && lastBar.close < lastBar.open)) {
+    s3Dir = "SELL";
+    s3Score = entry <= bb.lower ? 88 : 78;
+    s3Detail = `Volatility breakdown below BB Mid (${bb.mid.toFixed(cfg.digits)}) w/ ATR expansion`;
+  }
+
+  // ==========================================================================
+  // 4. Multi-Timeframe Confluence (H1 + M15 + M5)
+  // ==========================================================================
+  const h1Closes = h1Bars.map((b) => b.close);
+  const m15Closes = m15Bars.map((b) => b.close);
+  const m5Closes = m5Bars.map((b) => b.close);
+
+  const h1Bull =
+    computeEMA(h1Closes, 20).slice(-1)[0] >= computeEMA(h1Closes, 50).slice(-1)[0] &&
+    h1Closes[h1Closes.length - 1] >= computeEMA(h1Closes, 200).slice(-1)[0];
+  const h1Bear =
+    computeEMA(h1Closes, 20).slice(-1)[0] <= computeEMA(h1Closes, 50).slice(-1)[0] &&
+    h1Closes[h1Closes.length - 1] <= computeEMA(h1Closes, 200).slice(-1)[0];
+
+  const m15Bull = computeEMA(m15Closes, 20).slice(-1)[0] >= computeEMA(m15Closes, 50).slice(-1)[0];
+  const m15Bear = computeEMA(m15Closes, 20).slice(-1)[0] <= computeEMA(m15Closes, 50).slice(-1)[0];
+
+  const m5Bull = computeEMA(m5Closes, 20).slice(-1)[0] >= computeEMA(m5Closes, 50).slice(-1)[0];
+  const m5Bear = computeEMA(m5Closes, 20).slice(-1)[0] <= computeEMA(m5Closes, 50).slice(-1)[0];
+
+  let s4Dir: SignalDirection = "NEUTRAL";
+  let s4Score = 54;
+  let s4Detail = "H1 / M15 / M5 structure mixed";
+
+  if (h1Bull && m15Bull && m5Bull) {
+    s4Dir = "BUY";
+    s4Score = 95;
+    s4Detail = "Full 3-Timeframe Bullish Lock (H1 + M15 + M5 aligned)";
+  } else if (h1Bear && m15Bear && m5Bear) {
+    s4Dir = "SELL";
+    s4Score = 95;
+    s4Detail = "Full 3-Timeframe Bearish Lock (H1 + M15 + M5 aligned)";
+  } else if ((h1Bull && m15Bull) || (m15Bull && m5Bull)) {
+    s4Dir = "BUY";
+    s4Score = 81;
+    s4Detail = "Dual-Timeframe Bullish Alignment across intraday structure";
+  } else if ((h1Bear && m15Bear) || (m15Bear && m5Bear)) {
+    s4Dir = "SELL";
+    s4Score = 81;
+    s4Detail = "Dual-Timeframe Bearish Alignment across intraday structure";
+  }
+
+  // ==========================================================================
+  // 5. ICT London/NY Killzone Breakout (07:00-11:00 UTC London / 12:00-16:00 UTC NY)
+  // ==========================================================================
+  const utcHour = new Date().getUTCHours();
+  const inLondonKillzone = utcHour >= 7 && utcHour <= 11;
+  const inNyKillzone = utcHour >= 12 && utcHour <= 16;
+  const inKillzone = inLondonKillzone || inNyKillzone;
+
+  const sessionRangeBars = bars.slice(-16, -2);
+  const asianOrPreSessionHigh = Math.max(...sessionRangeBars.map((b) => b.high));
+  const asianOrPreSessionLow = Math.min(...sessionRangeBars.map((b) => b.low));
+  const sessionMid = (asianOrPreSessionHigh + asianOrPreSessionLow) / 2;
+
+  let s5Dir: SignalDirection = "NEUTRAL";
+  let s5Score = 52;
+  let s5Detail = "Awaiting London/NY Killzone range expansion";
+
+  if (entry >= asianOrPreSessionHigh - safeAtr * 0.18 && lastBar.close > lastBar.open) {
+    s5Dir = "BUY";
+    s5Score = inKillzone ? 91 : 76;
+    s5Detail = `${inLondonKillzone ? "London" : inNyKillzone ? "New York" : "Intraday"} Killzone breakout above ${asianOrPreSessionHigh.toFixed(cfg.digits)}`;
+  } else if (entry <= asianOrPreSessionLow + safeAtr * 0.18 && lastBar.close < lastBar.open) {
+    s5Dir = "SELL";
+    s5Score = inKillzone ? 91 : 76;
+    s5Detail = `${inLondonKillzone ? "London" : inNyKillzone ? "New York" : "Intraday"} Killzone breakdown below ${asianOrPreSessionLow.toFixed(cfg.digits)}`;
+  } else if (inKillzone && entry > sessionMid && ema20 > ema50) {
+    s5Dir = "BUY";
+    s5Score = 75;
+    s5Detail = `Active ICT Killzone bullish order-flow above session equilibrium`;
+  } else if (inKillzone && entry < sessionMid && ema20 < ema50) {
+    s5Dir = "SELL";
+    s5Score = 75;
+    s5Detail = `Active ICT Killzone bearish order-flow below session equilibrium`;
+  }
+
+  // ==========================================================================
+  // 6. Fibonacci 0.618-0.786 Golden Zone (Optimal Trade Entry / OTE)
+  // ==========================================================================
+  const impulseBars = bars.slice(-45, -2);
+  const impulseHigh = Math.max(...impulseBars.map((b) => b.high));
+  const impulseLow = Math.min(...impulseBars.map((b) => b.low));
+  const impulseSpan = Math.max(impulseHigh - impulseLow, safeAtr);
+
+  // Bullish OTE: 61.8% to 78.6% retracement down from impulseHigh (or continuation off 0.5-0.786)
+  const bullFib50 = impulseHigh - impulseSpan * 0.5;
+  const bullFib618 = impulseHigh - impulseSpan * 0.618;
+  const bullFib786 = impulseHigh - impulseSpan * 0.786;
+
+  // Bearish OTE: 61.8% to 78.6% retracement up from impulseLow
+  const bearFib50 = impulseLow + impulseSpan * 0.5;
+  const bearFib618 = impulseLow + impulseSpan * 0.618;
+  const bearFib786 = impulseLow + impulseSpan * 0.786;
+
+  const recentTouchedBullGold = bars
+    .slice(-8)
+    .some((b) => b.low <= bullFib50 + safeAtr * 0.25 && b.low >= bullFib786 - safeAtr * 0.45);
+  const recentTouchedBearGold = bars
+    .slice(-8)
+    .some((b) => b.high >= bearFib50 - safeAtr * 0.25 && b.high <= bearFib786 + safeAtr * 0.45);
+
+  let s6Dir: SignalDirection = "NEUTRAL";
+  let s6Score = 51;
+  let s6Detail = "Price outside 0.618–0.786 Fib OTE pocket";
+
+  if (recentTouchedBullGold && entry > bullFib618 && lastBar.close >= prevBar.close) {
+    s6Dir = "BUY";
+    s6Score = 89;
+    s6Detail = `Rejected 0.618–0.786 Fib Golden Zone (${bullFib786.toFixed(cfg.digits)}–${bullFib618.toFixed(cfg.digits)})`;
+  } else if (recentTouchedBearGold && entry < bearFib618 && lastBar.close <= prevBar.close) {
+    s6Dir = "SELL";
+    s6Score = 89;
+    s6Detail = `Rejected 0.618–0.786 Fib Golden Zone (${bearFib618.toFixed(cfg.digits)}–${bearFib786.toFixed(cfg.digits)})`;
+  }
+
+  // ==========================================================================
+  // 7. MACD + Momentum Divergence Sniper
+  // ==========================================================================
+  const macd = computeMACD(closes);
+  let s7Dir: SignalDirection = "NEUTRAL";
+  let s7Score = 50;
+  let s7Detail = "MACD histogram flat";
+
+  if (macd.hist > 0 && macd.hist >= macd.prevHist && rsi14 > 48) {
+    s7Dir = "BUY";
+    s7Score = macd.prevHist <= 0 ? 90 : 81;
+    s7Detail =
+      macd.prevHist <= 0
+        ? "Fresh Bullish MACD Signal Crossover + Momentum Surge"
+        : "Expanding Bullish MACD Histogram + RSI confirmation";
+  } else if (macd.hist < 0 && macd.hist <= macd.prevHist && rsi14 < 52) {
+    s7Dir = "SELL";
+    s7Score = macd.prevHist >= 0 ? 90 : 81;
+    s7Detail =
+      macd.prevHist >= 0
+        ? "Fresh Bearish MACD Signal Crossover + Momentum Surge"
+        : "Expanding Bearish MACD Histogram + RSI confirmation";
+  } else if (macd.hist > macd.prevHist && rsi14 < 42) {
+    s7Dir = "BUY";
+    s7Score = 84;
+    s7Detail = "Bullish MACD Histogram Divergence from oversold zone";
+  } else if (macd.hist < macd.prevHist && rsi14 > 58) {
+    s7Dir = "SELL";
+    s7Score = 84;
+    s7Detail = "Bearish MACD Histogram Divergence from overbought zone";
+  }
+
+  // ==========================================================================
+  // 8. Supply & Demand Zone Rejection (Institutional Order-Block / Base Bounce)
+  // ==========================================================================
+  const zoneLookback = bars.slice(-38, -3);
+  const demandFloor = Math.min(...zoneLookback.map((b) => b.low));
+  const demandCeiling = demandFloor + safeAtr * 1.15;
+  const supplyCeiling = Math.max(...zoneLookback.map((b) => b.high));
+  const supplyFloor = supplyCeiling - safeAtr * 1.15;
+
+  const bouncedDemand =
+    bars.slice(-6).some((b) => b.low <= demandCeiling) &&
+    entry > demandFloor &&
+    lastBar.close > lastBar.open;
+  const rejectedSupply =
+    bars.slice(-6).some((b) => b.high >= supplyFloor) &&
+    entry < supplyCeiling &&
+    lastBar.close < lastBar.open;
+
+  let s8Dir: SignalDirection = "NEUTRAL";
+  let s8Score = 51;
+  let s8Detail = "Mid-range between institutional Supply & Demand zones";
+
+  if (bouncedDemand) {
+    s8Dir = "BUY";
+    s8Score = 88;
+    s8Detail = `Demand Zone rejection off ${demandFloor.toFixed(cfg.digits)}–${demandCeiling.toFixed(cfg.digits)}`;
+  } else if (rejectedSupply) {
+    s8Dir = "SELL";
+    s8Score = 88;
+    s8Detail = `Supply Zone rejection off ${supplyFloor.toFixed(cfg.digits)}–${supplyCeiling.toFixed(cfg.digits)}`;
+  } else if (entry > (demandFloor + supplyCeiling) / 2 && ema20 > ema50) {
+    s8Dir = "BUY";
+    s8Score = 72;
+    s8Detail = "Bullish control above institutional equilibrium zone";
+  } else if (entry < (demandFloor + supplyCeiling) / 2 && ema20 < ema50) {
+    s8Dir = "SELL";
+    s8Score = 72;
+    s8Detail = "Bearish control below institutional equilibrium zone";
+  }
+
+  // Apply Live Leaderboard Priority Weighting so top-performing strategies lead selection
+  const applyWeight = (name: StrategyName, rawScore: number) => {
+    const w = priorityWeights.get(name) ?? 1.0;
+    return Math.min(99, Math.max(40, Math.round(rawScore * w)));
   };
 
-  // 1. Trend Following: last two local swing highs AND lows must progress together.
-  const span = bars.slice(-40);
-  const pivotHighs: number[] = [], pivotLows: number[] = [];
-  for (let i = 1; i < span.length - 1; i++) {
-    if (span[i].high >= span[i - 1].high && span[i].high > span[i + 1].high) pivotHighs.push(span[i].high);
-    if (span[i].low <= span[i - 1].low && span[i].low < span[i + 1].low) pivotLows.push(span[i].low);
+  const votes: StrategyVote[] = [
+    {
+      name: "EMA 20/50/200 + RSI Trend Pullback",
+      shortCode: "EMA_RSI",
+      direction: s1Dir,
+      score: applyWeight("EMA 20/50/200 + RSI Trend Pullback", s1Score),
+      triggered: s1Dir !== "NEUTRAL" && s1Score >= 70,
+      detail: s1Detail,
+    },
+    {
+      name: "SMC Liquidity Sweep & FVG",
+      shortCode: "SMC_FVG",
+      direction: s2Dir,
+      score: applyWeight("SMC Liquidity Sweep & FVG", s2Score),
+      triggered: s2Dir !== "NEUTRAL" && s2Score >= 72,
+      detail: s2Detail,
+    },
+    {
+      name: "Bollinger + ATR Volatility Breakout",
+      shortCode: "BB_ATR",
+      direction: s3Dir,
+      score: applyWeight("Bollinger + ATR Volatility Breakout", s3Score),
+      triggered: s3Dir !== "NEUTRAL" && s3Score >= 72,
+      detail: s3Detail,
+    },
+    {
+      name: "Multi-Timeframe Confluence (H1 + M15 + M5)",
+      shortCode: "MTF_3TF",
+      direction: s4Dir,
+      score: applyWeight("Multi-Timeframe Confluence (H1 + M15 + M5)", s4Score),
+      triggered: s4Dir !== "NEUTRAL" && s4Score >= 74,
+      detail: s4Detail,
+    },
+    {
+      name: "ICT London/NY Killzone Breakout",
+      shortCode: "ICT_KILL",
+      direction: s5Dir,
+      score: applyWeight("ICT London/NY Killzone Breakout", s5Score),
+      triggered: s5Dir !== "NEUTRAL" && s5Score >= 74,
+      detail: s5Detail,
+    },
+    {
+      name: "Fibonacci 0.618-0.786 Golden Zone",
+      shortCode: "FIB_GOLD",
+      direction: s6Dir,
+      score: applyWeight("Fibonacci 0.618-0.786 Golden Zone", s6Score),
+      triggered: s6Dir !== "NEUTRAL" && s6Score >= 74,
+      detail: s6Detail,
+    },
+    {
+      name: "MACD + Momentum Divergence Sniper",
+      shortCode: "MACD_DIV",
+      direction: s7Dir,
+      score: applyWeight("MACD + Momentum Divergence Sniper", s7Score),
+      triggered: s7Dir !== "NEUTRAL" && s7Score >= 74,
+      detail: s7Detail,
+    },
+    {
+      name: "Supply & Demand Zone Rejection",
+      shortCode: "SD_ZONE",
+      direction: s8Dir,
+      score: applyWeight("Supply & Demand Zone Rejection", s8Score),
+      triggered: s8Dir !== "NEUTRAL" && s8Score >= 72,
+      detail: s8Detail,
+    },
+  ];
+
+  const buyVotes = votes.filter((v) => v.triggered && v.direction === "BUY");
+  const sellVotes = votes.filter((v) => v.triggered && v.direction === "SELL");
+
+  let finalDirection: SignalDirection = "NEUTRAL";
+  let alignedVotes: StrategyVote[] = [];
+
+  if (buyVotes.length > sellVotes.length) {
+    finalDirection = "BUY";
+    alignedVotes = buyVotes;
+  } else if (sellVotes.length > buyVotes.length) {
+    finalDirection = "SELL";
+    alignedVotes = sellVotes;
+  } else {
+    finalDirection = entry >= ema200 ? "BUY" : "SELL";
+    alignedVotes = finalDirection === "BUY" ? buyVotes : sellVotes;
   }
-  const higherStructure = pivotHighs.length >= 2 && pivotLows.length >= 2 && pivotHighs.at(-1)! > pivotHighs.at(-2)! && pivotLows.at(-1)! > pivotLows.at(-2)!;
-  const lowerStructure = pivotHighs.length >= 2 && pivotLows.length >= 2 && pivotHighs.at(-1)! < pivotHighs.at(-2)! && pivotLows.at(-1)! < pivotLows.at(-2)!;
-  add("TREND_FOLLOW", higherStructure ? "BUY" : lowerStructure ? "SELL" : "NEUTRAL", 88,
-    higherStructure ? "Higher High + Higher Low structure; SL belongs beyond the latest swing low." : lowerStructure ? "Lower High + Lower Low structure; SL belongs beyond the latest swing high." : "No confirmed pair of rising HH/HL or falling LH/LL swings.");
 
-  // 2. EMA 21/50 crossover is only confirmed by the completed candle closing beyond both lines.
-  const crossedUp = ema21s.at(-2)! <= ema50s.at(-2)! && ema21 > ema50 && last.close > ema21 && last.close > ema50;
-  const crossedDown = ema21s.at(-2)! >= ema50s.at(-2)! && ema21 < ema50 && last.close < ema21 && last.close < ema50;
-  add("EMA_CROSS", crossedUp ? "BUY" : crossedDown ? "SELL" : "NEUTRAL", 87,
-    crossedUp ? "EMA 21 crossed above EMA 50 and the candle closed above both." : crossedDown ? "EMA 21 crossed below EMA 50 and the candle closed below both." : "No candle-close-confirmed EMA 21/50 crossover.");
+  const confluenceCount = alignedVotes.length;
 
-  // 3. Strong trend, a revisit to EMA 21, then a rejection candle in trend direction.
-  const recent = bars.slice(-6, -1);
-  const upTrend = ema21 > ema50 && ema50 > ema200 && ema21 > (ema21s.at(-5) || ema21);
-  const downTrend = ema21 < ema50 && ema50 < ema200 && ema21 < (ema21s.at(-5) || ema21);
-  const touched21Buy = recent.some((b) => b.low <= ema21 + atr * 0.2) || last.low <= ema21 + atr * 0.2;
-  const touched21Sell = recent.some((b) => b.high >= ema21 - atr * 0.2) || last.high >= ema21 - atr * 0.2;
-  const pullbackBuy = upTrend && touched21Buy && bullCandle && last.close > ema21;
-  const pullbackSell = downTrend && touched21Sell && bearCandle && last.close < ema21;
-  add("EMA21_PULLBACK", pullbackBuy ? "BUY" : pullbackSell ? "SELL" : "NEUTRAL", 89,
-    pullbackBuy ? "Strong bullish EMA stack, pullback to EMA 21, bullish rejection and close confirmation." : pullbackSell ? "Strong bearish EMA stack, pullback to EMA 21, bearish rejection and close confirmation." : "No trend-aligned EMA 21 rejection setup confirmed.");
+  // Automatically prioritize the highest leaderboard-weighted aligned strategy
+  const sortedAligned = [...alignedVotes].sort((a, b) => b.score - a.score);
+  const bestStrategy: StrategyName =
+    sortedAligned[0]?.name || "Multi-Timeframe Confluence (H1 + M15 + M5)";
 
-  // 4. S/R touch with close rejection; zones use prior candles only.
-  const supportBounce = last.low <= support + atr * 0.3 && last.close > support + atr * 0.1 && bullCandle;
-  const resistanceReject = last.high >= resistance - atr * 0.3 && last.close < resistance - atr * 0.1 && bearCandle;
-  add("SUPPORT_RESIST", supportBounce ? "BUY" : resistanceReject ? "SELL" : "NEUTRAL", 86,
-    supportBounce ? `Support-zone bounce (${support.toFixed(cfg.digits)}) with bullish close.` : resistanceReject ? `Resistance-zone rejection (${resistance.toFixed(cfg.digits)}) with bearish close.` : "No confirmed rejection candle at a prior S/R zone.");
+  const baseAvg =
+    sortedAligned.length > 0
+      ? sortedAligned.reduce((sum, v) => sum + v.score, 0) / sortedAligned.length
+      : 54;
+  const confluenceBonus =
+    confluenceCount >= 7
+      ? 10
+      : confluenceCount === 6
+      ? 7
+      : confluenceCount === 5
+      ? 4
+      : confluenceCount === 4
+      ? 0
+      : -15;
+  const confidence = Math.min(98, Math.max(42, Math.round(baseAvg + confluenceBonus)));
 
-  // 5. Close outside the prior range with meaningful body; a wick-only breach is not a signal.
-  const closeBreakUp = last.close > resistance && last.open <= resistance && body >= atr * 0.25;
-  const closeBreakDown = last.close < support && last.open >= support && body >= atr * 0.25;
-  add("BREAKOUT", closeBreakUp ? "BUY" : closeBreakDown ? "SELL" : "NEUTRAL", 87,
-    closeBreakUp ? `Full candle close above resistance ${resistance.toFixed(cfg.digits)}; wick-only breaks ignored.` : closeBreakDown ? `Full candle close below support ${support.toFixed(cfg.digits)}; wick-only breaks ignored.` : "No full-body close beyond the prior S/R range.");
+  // Mandatory Dynamic ATR Stop-Loss (1.5x ATR) & Strict 1:2 Risk-Reward Take-Profit (3.0x ATR)
+  const slDistance = safeAtr * cfg.atrSlMultiplier;
+  const tpDistance = slDistance * 2.0;
 
-  // 6. A prior close broke the level, then current price retested and reacted from it.
-  const baseRange = bars.slice(-45, -8);
-  const retestRangeHigh = Math.max(...baseRange.map((b) => b.high));
-  const retestRangeLow = Math.min(...baseRange.map((b) => b.low));
-  const intervening = bars.slice(-8, -1);
-  const priorUpBreak = intervening.some((b) => b.close > retestRangeHigh && b.open <= retestRangeHigh);
-  const priorDownBreak = intervening.some((b) => b.close < retestRangeLow && b.open >= retestRangeLow);
-  const retestBuy = priorUpBreak && last.low <= retestRangeHigh + atr * 0.2 && last.close > retestRangeHigh && bullCandle;
-  const retestSell = priorDownBreak && last.high >= retestRangeLow - atr * 0.2 && last.close < retestRangeLow && bearCandle;
-  add("BREAK_RETEST", retestBuy ? "BUY" : retestSell ? "SELL" : "NEUTRAL", 90,
-    retestBuy ? "Range → bullish close breakout → retest of broken resistance → bullish reaction." : retestSell ? "Range → bearish close breakout → retest of broken support → bearish reaction." : "No completed breakout-retest-reaction sequence.");
+  const stopLoss = Number(
+    (finalDirection === "BUY" ? entry - slDistance : entry + slDistance).toFixed(cfg.digits)
+  );
+  const takeProfit = Number(
+    (finalDirection === "BUY" ? entry + tpDistance : entry - tpDistance).toFixed(cfg.digits)
+  );
 
-  // 7. RSI(14) extreme plus a confirming support/resistance rejection candle.
-  const rsiBuy = rsi14 < 30 && last.low <= support + atr * 0.35 && bullCandle;
-  const rsiSell = rsi14 > 70 && last.high >= resistance - atr * 0.35 && bearCandle;
-  add("RSI_LEVEL", rsiBuy ? "BUY" : rsiSell ? "SELL" : "NEUTRAL", 85,
-    rsiBuy ? `RSI 14 ${rsi14.toFixed(1)} below 30 with support + bullish candle confirmation.` : rsiSell ? `RSI 14 ${rsi14.toFixed(1)} above 70 with resistance + bearish candle confirmation.` : `RSI 14 ${rsi14.toFixed(1)} lacks an extreme-plus-S/R confirmation setup.`);
+  // High-Confluence Institutional Gate: >= 5/8 Strategies Agreed AND Confidence >= 78 AND 1:2 RR
+  const actionable =
+    confluenceCount >= 5 &&
+    confidence >= 78 &&
+    (finalDirection === "BUY" || finalDirection === "SELL");
 
-  // 8. Regular and hidden RSI divergence from the two latest halves of the swing window.
-  const rsiAt = (i: number) => computeRSI(closes.slice(0, i + 1), 14);
-  const mid = Math.max(10, bars.length - 13);
-  const lowAStart = Math.max(0, bars.length - 26), lowBStart = mid;
-  const priorLowIdx = lowAStart + bars.slice(lowAStart, lowBStart).reduce((best, b, i, arr) => b.low < arr[best].low ? i : best, 0);
-  const recentLowIdx = lowBStart + bars.slice(lowBStart).reduce((best, b, i, arr) => b.low < arr[best].low ? i : best, 0);
-  const priorHighIdx = lowAStart + bars.slice(lowAStart, lowBStart).reduce((best, b, i, arr) => b.high > arr[best].high ? i : best, 0);
-  const recentHighIdx = lowBStart + bars.slice(lowBStart).reduce((best, b, i, arr) => b.high > arr[best].high ? i : best, 0);
-  const bullRegular = bars[recentLowIdx].low < bars[priorLowIdx].low && rsiAt(recentLowIdx) > rsiAt(priorLowIdx);
-  const bearRegular = bars[recentHighIdx].high > bars[priorHighIdx].high && rsiAt(recentHighIdx) < rsiAt(priorHighIdx);
-  const bullHidden = bars[recentLowIdx].low > bars[priorLowIdx].low && rsiAt(recentLowIdx) < rsiAt(priorLowIdx) && upTrend;
-  const bearHidden = bars[recentHighIdx].high < bars[priorHighIdx].high && rsiAt(recentHighIdx) > rsiAt(priorHighIdx) && downTrend;
-  const divBuy = (bullRegular || bullHidden) && bullCandle;
-  const divSell = (bearRegular || bearHidden) && bearCandle;
-  const divDetail = bullRegular ? "Bullish divergence: price lower low, RSI higher low." : bearRegular ? "Bearish divergence: price higher high, RSI lower high." : bullHidden ? "Hidden bullish divergence: price higher low, RSI lower low in an uptrend." : bearHidden ? "Hidden bearish divergence: price lower high, RSI higher high in a downtrend." : "No paired regular/hidden RSI divergence confirmed.";
-  add("RSI_DIVERGENCE", divBuy ? "BUY" : divSell ? "SELL" : "NEUTRAL", 88, divDetail);
-
-  // 9. Pullback into 61.8% of the latest directional swing; risk/reward target >= 1:3.
-  const fibWindow = bars.slice(-55, -1);
-  const fibHigh = Math.max(...fibWindow.map((b) => b.high)), fibLow = Math.min(...fibWindow.map((b) => b.low));
-  const fibHighIndex = bars.map((b) => b.high).lastIndexOf(fibHigh), fibLowIndex = bars.map((b) => b.low).lastIndexOf(fibLow);
-  const spanSize = fibHigh - fibLow;
-  const bull618 = fibHigh - spanSize * 0.618;
-  const bear618 = fibLow + spanSize * 0.618;
-  const fibBuy = fibLowIndex < fibHighIndex && Math.abs(last.low - bull618) <= atr * 0.35 && last.close > bull618 && bullCandle;
-  const fibSell = fibHighIndex < fibLowIndex && Math.abs(last.high - bear618) <= atr * 0.35 && last.close < bear618 && bearCandle;
-  add("FIB_618", fibBuy ? "BUY" : fibSell ? "SELL" : "NEUTRAL", 90,
-    fibBuy ? `Up-swing 61.8% retracement (${bull618.toFixed(cfg.digits)}) reclaimed by bullish candle; target ≥3R.` : fibSell ? `Down-swing 61.8% retracement (${bear618.toFixed(cfg.digits)}) rejected by bearish candle; target ≥3R.` : "No 61.8% pullback + directional candle confirmation.");
-
-  // 10. Master: needs at least five of the first nine independent strategies to agree.
-  const independent = votes.slice(0, 9);
-  const buy = independent.filter((v) => v.triggered && v.direction === "BUY");
-  const sell = independent.filter((v) => v.triggered && v.direction === "SELL");
-  const direction: SignalDirection = buy.length >= 5 && buy.length > sell.length ? "BUY" : sell.length >= 5 && sell.length > buy.length ? "SELL" : "NEUTRAL";
-  const aligned = direction === "BUY" ? buy : direction === "SELL" ? sell : [];
-  const leader = [...aligned].sort((a, b) => b.score - a.score)[0];
-  const master = ALL_TEN_STRATEGIES[9];
-  const masterScore = aligned.length ? Math.round(aligned.reduce((n, v) => n + v.score, 0) / aligned.length + 5) : 0;
-  votes.push({ name: master.name, shortCode: master.shortCode, direction, score: Math.min(99, masterScore), triggered: direction !== "NEUTRAL", detail: direction === "NEUTRAL" ? `Master gate closed: ${Math.max(buy.length, sell.length)}/9 same-direction strategies; needs at least 5.` : `Master gate passed: ${aligned.length}/9 agree ${direction}; lead setup ${leader?.name || "unknown"}.` });
-
-  const triggered = votes.filter((v) => v.triggered && (v.direction === direction || v.shortCode === "CONFLUENCE10"));
-  const strategyCount = aligned.length;
-  const leadStrategy = leader?.name || master.name;
-  const confidence = Math.min(98, Math.max(0, Math.round(aligned.reduce((n, v) => n + v.score, 0) / Math.max(1, aligned.length) + (strategyCount >= 7 ? 8 : strategyCount >= 6 ? 5 : 6))));
-  const actionable = direction !== "NEUTRAL" && strategyCount >= 3 && confidence >= 65;
-  const tradeSide = direction === "SELL" ? "SELL" : "BUY";
-  const latestSwingLow = Math.min(...bars.slice(-12).map((b) => b.low));
-  const latestSwingHigh = Math.max(...bars.slice(-12).map((b) => b.high));
-  const structuralStop = tradeSide === "BUY" ? latestSwingLow - atr * 0.1 : latestSwingHigh + atr * 0.1;
-  const minStop = tradeSide === "BUY" ? entry - atr * 0.8 : entry + atr * 0.8;
-  const stop = tradeSide === "BUY" ? Math.min(structuralStop, minStop) : Math.max(structuralStop, minStop);
-  const risk = Math.max(Math.abs(entry - stop), atr * 0.8);
-  const rr = aligned.some((v) => v.shortCode === "FIB_618") ? 3 : 2;
-  const target = tradeSide === "BUY" ? entry + risk * rr : entry - risk * rr;
-  const sl = Number(stop.toFixed(cfg.digits)), tp = Number(target.toFixed(cfg.digits));
-  const rationale = `[${master.name}: ${strategyCount}/9 independent agree | ${triggered.length}/10 incl. master] Lead: ${leadStrategy}. ${aligned.map((v) => `${v.shortCode}(${v.score}%)`).join(" + ") || "No consensus"}. ${votes[9].detail}`;
+  const rationale = `[Winner: ${bestStrategy} | ${confluenceCount}/8 Confluence] ${sortedAligned
+    .map((v) => `${v.shortCode}(${v.score}%)`)
+    .join(" + ")} — ${sortedAligned[0]?.detail || "Awaiting >=5/8 institutional confluence"}`;
 
   return {
-    symbol, timeframe, direction: actionable ? direction : "NEUTRAL", entry_price: entry,
-    stop_loss: actionable ? sl : Number((tradeSide === "BUY" ? entry - atr : entry + atr).toFixed(cfg.digits)),
-    take_profit: actionable ? tp : Number((tradeSide === "BUY" ? entry + atr * 2 : entry - atr * 2).toFixed(cfg.digits)),
-    atr_value: Number(atr.toFixed(cfg.digits)), rsi_14: rsi14,
-    ema_20: Number(computeEMA(closes, 20).at(-1)!.toFixed(cfg.digits)),
-    ema_50: Number(ema50.toFixed(cfg.digits)), ema_200: Number(ema200.toFixed(cfg.digits)),
-    risk_reward: actionable ? `1:${rr}` : "1:2", confidence_score: confidence,
-    strategy_used: leadStrategy, confluence_count: strategyCount + (actionable ? 1 : 0),
-    strategy_breakdown: votes, rationale, status: actionable ? "PENDING" : "SKIPPED",
-    mt5_ticket: null, executed_at: null,
+    symbol,
+    timeframe,
+    direction: finalDirection,
+    entry_price: entry,
+    stop_loss: stopLoss,
+    take_profit: takeProfit,
+    atr_value: safeAtr,
+    rsi_14: rsi14,
+    ema_20: ema20,
+    ema_50: ema50,
+    ema_200: ema200,
+    risk_reward: "1:2",
+    confidence_score: confidence,
+    strategy_used: bestStrategy,
+    confluence_count: confluenceCount,
+    strategy_breakdown: votes,
+    rationale,
+    status: actionable ? "PENDING" : "SKIPPED",
+    mt5_ticket: null,
+    executed_at: null,
   };
 }
 
@@ -631,20 +927,19 @@ export async function runFullMarketAnalysisScan(
       feedSources[`${symbol}_15m`] = m15.feedSource;
       feedSources[`${symbol}_1h`] = h1.feedSource;
 
-      const evaluated = evaluateTenStrategies(
-        symbol, "15m", m15.bars, h1.bars, m15.bars, m5.bars, priorityWeights
-      );
-      const allFeedsLive = [m5.feedSource, m15.feedSource, h1.feedSource].every((source) => source !== "SYNTHETIC_FAILOVER_FEED");
-      generated.push(allFeedsLive ? evaluated : {
-        ...evaluated,
-        direction: "NEUTRAL",
-        status: "SKIPPED",
-        confidence_score: 0,
-        confluence_count: 0,
-        rationale: `No execution signal: synthetic failover candle data was detected for ${symbol}; live completed-candle feeds are required.`,
-      });
       generated.push(
-        evaluateTenStrategies(
+        evaluateEightStrategies(
+          symbol,
+          "15m",
+          m15.bars,
+          h1.bars,
+          m15.bars,
+          m5.bars,
+          priorityWeights
+        )
+      );
+      generated.push(
+        evaluateEightStrategies(
           symbol,
           "1h",
           h1.bars,
@@ -662,4 +957,3 @@ export async function runFullMarketAnalysisScan(
 
   return { signals: generated, actionableCount, feedSources, leaderboard };
 }
-

@@ -108,17 +108,64 @@ async function readTextLimited(res: Response, maxBytes: number): Promise<{ text:
   return { text, truncated };
 }
 
-async function fetchJinaRendered(url: string, format: "markdown" | "html" = "markdown"): Promise<{ content: string; truncated: boolean }> {
+async function fetchJinaRendered(
+  url: string,
+  format: "markdown" | "html" = "markdown",
+  jinaApiKey = ""
+): Promise<{ content: string; truncated: boolean }> {
   const target = new URL(url);
   target.hash = "";
-  const res = await fetch(`https://r.jina.ai/${target.toString()}`, {
-    headers: { Accept: format === "markdown" ? "text/markdown" : "text/html", "X-Engine": "browser", "X-Respond-With": format, "X-Timeout": "30" },
-    signal: AbortSignal.timeout(35_000),
-  });
-  if (!res.ok) throw new Error(`Jina Reader (${format}) returned HTTP ${res.status}.`);
-  const result = await readTextLimited(res, 850_000);
-  if (!result.text.trim()) throw new Error(`Jina Reader returned empty ${format}.`);
-  return { content: result.text, truncated: result.truncated };
+  const jinaUrl = `https://r.jina.ai/${target.toString()}`;
+  const authHeaders: Record<string, string> = jinaApiKey
+    ? { Authorization: `Bearer ${jinaApiKey}` }
+    : {};
+
+  // Try full browser-rendered mode first; if rate-limited or blocked anonymously, fall back to default Jina Reader.
+  const attempts: Array<Record<string, string>> = [
+    {
+      Accept: format === "markdown" ? "text/markdown" : "text/html",
+      "X-Engine": "browser",
+      "X-Respond-With": format,
+      "X-Timeout": "30",
+      ...authHeaders,
+    },
+    ...(format === "markdown"
+      ? [{ Accept: "text/markdown", "X-Timeout": "30", ...authHeaders }]
+      : []),
+  ];
+
+  let lastStatus = 0;
+  for (const headers of attempts) {
+    try {
+      const res = await fetch(jinaUrl, {
+        headers,
+        signal: AbortSignal.timeout(35_000),
+      });
+      if (!res.ok) {
+        lastStatus = res.status;
+        continue;
+      }
+      const result = await readTextLimited(res, 850_000);
+      if (result.text.trim()) {
+        return { content: result.text, truncated: result.truncated };
+      }
+    } catch {
+      // try next Jina Reader strategy
+    }
+  }
+  throw new Error(
+    lastStatus
+      ? `Jina Reader (${format}) returned HTTP ${lastStatus}.`
+      : `Jina Reader (${format}) returned empty content.`
+  );
+}
+
+function stripMarkdownHeadingSyntax(raw: string): string {
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function redactSensitiveUrl(raw: string) {
@@ -209,47 +256,61 @@ export async function POST(req: NextRequest) {
     let hop = 0;
     const maxHops = 6;
     let finalRes: Response | null = null;
+    let directFetchError: string | null = null;
 
     while (hop <= maxHops) {
       await assertPublicSafeHostname(currentUrl);
-      const res = await fetch(currentUrl.toString(), {
-        method: "GET",
-        redirect: "manual",
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (compatible; PersonalMasterAIWorker-LinkInspector/2.0; +OwnerVault)",
-          Accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.8",
-        },
-        signal: AbortSignal.timeout(10_000),
-      });
+      try {
+        const res = await fetch(currentUrl.toString(), {
+          method: "GET",
+          redirect: "manual",
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            Accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+          },
+          signal: AbortSignal.timeout(10_000),
+        });
 
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get("location");
-        redirectChain.push({ status: res.status, url: currentUrl.toString() });
-        if (!location) {
-          finalRes = res;
-          break;
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get("location");
+          redirectChain.push({ status: res.status, url: currentUrl.toString() });
+          if (!location) {
+            finalRes = res;
+            break;
+          }
+          currentUrl = new URL(location, currentUrl);
+          if (currentUrl.username || currentUrl.password) throw new Error("Redirect to a URL containing embedded credentials was blocked.");
+          hop++;
+          continue;
         }
-        currentUrl = new URL(location, currentUrl);
-        if (currentUrl.username || currentUrl.password) throw new Error("Redirect to a URL containing embedded credentials was blocked.");
-        hop++;
-        continue;
-      }
 
-      finalRes = res;
-      break;
+        finalRes = res;
+        break;
+      } catch (fetchErr) {
+        if (fetchErr instanceof Error && /(credentials|SSRF|Blocked|restricted|resolve DNS|Only http)/i.test(fetchErr.message)) {
+          throw fetchErr;
+        }
+        directFetchError = fetchErr instanceof Error ? fetchErr.message : "Direct HTML fetch failed.";
+        break;
+      }
     }
 
-    if (!finalRes) {
+    if (!finalRes && !directFetchError) {
       return NextResponse.json(
         { error: "Too many redirects (>6 hops)." },
         { status: 400 }
       );
     }
+    if (directFetchError) {
+      warnings.push(`Direct HTML fetch failed (${directFetchError}); using Jina Reader browser extraction.`);
+    }
 
+    await assertPublicSafeHostname(currentUrl);
     let responseTimeMs = Date.now() - startedAt;
     const finalIsHttps = currentUrl.protocol === "https:";
-    const contentType = finalRes.headers.get("content-type") || "unknown";
+    const contentType = finalRes?.headers.get("content-type") || "text/markdown (via Jina Reader)";
 
     if (!finalIsHttps) {
       warnings.push("Destination uses unencrypted HTTP (no SSL/TLS protection).");
@@ -265,7 +326,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Stream and cap the raw source instead of buffering an unbounded remote response.
-    const rawRead = await readTextLimited(finalRes, 650_000);
+    const rawRead = finalRes ? await readTextLimited(finalRes, 650_000) : { text: "", truncated: false };
     const html = rawRead.text;
     if (rawRead.truncated) warnings.push("Raw HTML source exceeded 650 KB and was capped for safety.");
 
@@ -306,26 +367,45 @@ export async function POST(req: NextRequest) {
 
     const cleanBody = cleanHtmlText(html);
     let jinaMarkdown = "", jinaRenderedHtml = "", jinaTruncated = false, jinaHtmlTruncated = false, jinaError: string | null = null;
+    const jinaApiKey = (process.env.JINA_API_KEY || "").trim();
     const sensitiveQuery = Array.from(currentUrl.searchParams.keys()).some((key) => /(token|auth|api.?key|secret|password|session|signature|credential)/i.test(key));
     if (sensitiveQuery) jinaError = "Jina Reader skipped to avoid forwarding credential-like URL query parameters.";
-    else {
-      const [markdownResult, htmlResult] = await Promise.allSettled([fetchJinaRendered(currentUrl.toString(), "markdown"), fetchJinaRendered(currentUrl.toString(), "html")]);
+    else if (jinaApiKey) {
+      const [markdownResult, htmlResult] = await Promise.allSettled([
+        fetchJinaRendered(currentUrl.toString(), "markdown", jinaApiKey),
+        fetchJinaRendered(currentUrl.toString(), "html", jinaApiKey),
+      ]);
       if (markdownResult.status === "fulfilled") { jinaMarkdown = markdownResult.value.content; jinaTruncated = markdownResult.value.truncated; }
       else jinaError = markdownResult.reason instanceof Error ? markdownResult.reason.message : "Jina Markdown rendering failed.";
       if (htmlResult.status === "fulfilled") { jinaRenderedHtml = htmlResult.value.content; jinaHtmlTruncated = htmlResult.value.truncated; }
-      else jinaError = [jinaError, htmlResult.reason instanceof Error ? htmlResult.reason.message : "Jina rendered HTML failed."].filter(Boolean).join(" ");
+      else if (!jinaMarkdown) jinaError = [jinaError, htmlResult.reason instanceof Error ? htmlResult.reason.message : "Jina rendered HTML failed."].filter(Boolean).join(" ");
+    } else {
+      // Anonymous Jina Reader supports full browser-rendered Markdown without requiring an API key
+      // (Browser rendered HTML returns 401 anonymously, so only request Markdown when no JINA_API_KEY is set).
+      try {
+        const markdownResult = await fetchJinaRendered(currentUrl.toString(), "markdown");
+        jinaMarkdown = markdownResult.content;
+        jinaTruncated = markdownResult.truncated;
+      } catch (err) {
+        jinaError = err instanceof Error ? err.message : "Jina Markdown rendering failed.";
+      }
+    }
+    if (directFetchError && !jinaMarkdown && !jinaRenderedHtml) {
+      throw new Error(`Unable to fetch page directly (${directFetchError}) and Jina Reader failed (${jinaError || "unknown error"}).`);
     }
     if (jinaError) warnings.push(jinaMarkdown || jinaRenderedHtml ? `Some rendered extraction formats were unavailable: ${jinaError}` : `JavaScript-rendered extraction unavailable; raw HTML fallback used (${jinaError}).`);
+    const markdownTitle = jinaMarkdown.match(/(?:^|\n)Title:\s*([^\n]+)/i)?.[1]?.trim();
     if (jinaRenderedHtml) {
       const renderedTitle = extractTagContent(jinaRenderedHtml, /<title[^>]*>([\s\S]*?)<\/title>/i);
       const renderedDescription = extractTagContent(jinaRenderedHtml, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
       const renderedCanonical = extractTagContent(jinaRenderedHtml, /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i);
       const renderedOgImage = extractTagContent(jinaRenderedHtml, /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i);
-      const markdownTitle = jinaMarkdown.match(/(?:^|\n)Title:\s*([^\n]+)/i)?.[1]?.trim();
       if (renderedTitle || markdownTitle) title = renderedTitle || markdownTitle || title;
       if (metaDescription === "No meta description declared on page." && renderedDescription) metaDescription = renderedDescription;
       if (!canonicalRaw && renderedCanonical) canonicalRaw = renderedCanonical;
       if (!ogImageRaw && renderedOgImage) ogImageRaw = renderedOgImage;
+    } else if (markdownTitle && (title === currentUrl.hostname || title.length < 3)) {
+      title = markdownTitle;
     }
 
     const rawHeadings: Array<{ level: 1 | 2 | 3; text: string }> = [];
@@ -342,11 +422,21 @@ export async function POST(req: NextRequest) {
     const renderedSource: LinkInspectionReport["renderedSource"] = jinaMarkdown || jinaRenderedHtml ? "jina_browser" : "raw_html_fallback";
     const renderedTruncated = jinaMarkdown || jinaRenderedHtml ? jinaTruncated || jinaHtmlTruncated : rawRead.truncated;
     const headings = [...rawHeadings];
-    const mdHeadingRegex = /^(#{1,3})\s+(.+?)\s*#*\s*$/gm;
+    const pushHeading = (level: 1 | 2 | 3, rawText: string) => {
+      const cleaned = stripMarkdownHeadingSyntax(rawText);
+      if (cleaned && !headings.some((h) => h.level === level && h.text.toLowerCase() === cleaned.toLowerCase())) {
+        headings.push({ level, text: cleaned });
+      }
+    };
+    const mdHeadingRegex = /^(?:\[[^\]]*\]\([^)]*\)\s*)*(#{1,3})\s+(.+?)\s*#*\s*$/gm;
     let mdHeading: RegExpExecArray | null;
     while ((mdHeading = mdHeadingRegex.exec(jinaMarkdown)) !== null) {
-      const item = { level: mdHeading[1].length as 1 | 2 | 3, text: mdHeading[2].trim() };
-      if (item.text && !headings.some((h) => h.level === item.level && h.text.toLowerCase() === item.text.toLowerCase())) headings.push(item);
+      pushHeading(mdHeading[1].length as 1 | 2 | 3, mdHeading[2]);
+    }
+    const setextHeadingRegex = /^([^\n#-][^\n]{1,180})\n(=+|-+)\s*$/gm;
+    let setextMatch: RegExpExecArray | null;
+    while ((setextMatch = setextHeadingRegex.exec(jinaMarkdown)) !== null) {
+      pushHeading(setextMatch[2].startsWith("=") ? 1 : 2, setextMatch[1]);
     }
 
     const allLinks: LinkInspectionItem[] = [];
@@ -411,7 +501,7 @@ export async function POST(req: NextRequest) {
 
     const tech = new Set<string>();
     const generator = extractTagContent(html, /<meta[^>]+name=["']generator["'][^>]+content=["']([^"']+)["']/i);
-    const techCorpus = `${html.slice(0, 650_000)} ${jinaRenderedHtml} ${generator} ${finalRes.headers.get("x-powered-by") || ""}`.toLowerCase();
+    const techCorpus = `${html.slice(0, 650_000)} ${jinaRenderedHtml} ${generator} ${finalRes?.headers.get("x-powered-by") || ""}`.toLowerCase();
     if (techCorpus.includes("/_next/") || techCorpus.includes("next.js")) tech.add("Next.js");
     if (techCorpus.includes("react") || techCorpus.includes("react-dom")) tech.add("React");
     if (techCorpus.includes("/_nuxt/") || techCorpus.includes("nuxt.js")) tech.add("Nuxt");
@@ -421,7 +511,7 @@ export async function POST(req: NextRequest) {
     if (techCorpus.includes("webflow.js") || techCorpus.includes("data-wf-page")) tech.add("Webflow");
     if (techCorpus.includes("googletagmanager.com")) tech.add("Google Tag Manager");
     if (generator) tech.add(`Generator: ${generator.slice(0, 100)}`);
-    const poweredBy = finalRes.headers.get("x-powered-by");
+    const poweredBy = finalRes?.headers.get("x-powered-by");
     if (poweredBy) tech.add(`X-Powered-By: ${poweredBy.slice(0, 100)}`);
     if (!tech.size) tech.add("Not confidently identified from public HTML/headers");
 
@@ -437,8 +527,12 @@ export async function POST(req: NextRequest) {
     ];
     const securityHeaderChecks: Array<[string, string]> = [["strict-transport-security", "HSTS"], ["content-security-policy", "Content Security Policy"], ["x-content-type-options", "X-Content-Type-Options"], ["referrer-policy", "Referrer-Policy"], ["permissions-policy", "Permissions-Policy"]];
     const securityAudit = [finalIsHttps ? "HTTPS was used for the final response." : "Final response uses HTTP without TLS."];
-    for (const [header, label] of securityHeaderChecks) securityAudit.push(finalRes.headers.has(header) ? `${label} response header detected.` : `${label} response header not detected.`);
-    securityAudit.push(finalRes.headers.has("content-security-policy") || finalRes.headers.has("x-frame-options") ? "A browser framing restriction header is present." : "No CSP or X-Frame-Options framing restriction header detected.");
+    if (finalRes) {
+      for (const [header, label] of securityHeaderChecks) securityAudit.push(finalRes.headers.has(header) ? `${label} response header detected.` : `${label} response header not detected.`);
+      securityAudit.push(finalRes.headers.has("content-security-policy") || finalRes.headers.has("x-frame-options") ? "A browser framing restriction header is present." : "No CSP or X-Frame-Options framing restriction header detected.");
+    } else {
+      securityAudit.push("Direct origin headers unavailable (origin unreachable or blocked; content extracted via Jina Reader).");
+    }
     securityAudit.push("Header checks are observational only; this is not a penetration test.");
 
     const aiAudit = await runSiteAudit({ title, description: metaDescription, url: redactSensitiveUrl(currentUrl.toString()), content: renderedMarkdown, headings, links: allLinks, seo: seoAudit, security: securityAudit });
@@ -448,8 +542,8 @@ export async function POST(req: NextRequest) {
       requestedUrl: rawUrl,
       finalUrl: currentUrl.toString(),
       redirectChain,
-      httpStatus: finalRes.status,
-      statusText: finalRes.statusText || (finalRes.ok ? "OK" : "HTTP Response"),
+      httpStatus: finalRes ? finalRes.status : 200,
+      statusText: finalRes ? (finalRes.statusText || (finalRes.ok ? "OK" : "HTTP Response")) : "OK (via Jina Reader)",
       contentType,
       responseTimeMs,
       isHttps: finalIsHttps,

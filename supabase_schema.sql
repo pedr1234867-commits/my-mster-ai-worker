@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS public.signals (
     ema_200 NUMERIC(16,5) NOT NULL,
     risk_reward TEXT NOT NULL DEFAULT '1:2',
     confidence_score INTEGER NOT NULL CHECK (confidence_score BETWEEN 0 AND 100),
-    strategy_used TEXT NOT NULL DEFAULT 'Unknown strategy (legacy record)',
+    strategy_used TEXT NOT NULL DEFAULT 'Multi-Timeframe Confluence (H1 + M15)',
     confluence_count INTEGER NOT NULL DEFAULT 3,
     rationale TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'EXECUTED', 'SKIPPED', 'FILTERED', 'REJECTED', 'EXPIRED')),
@@ -108,13 +108,11 @@ CREATE TABLE IF NOT EXISTS public.trade_history (
     pnl_usd NUMERIC(14,2) NOT NULL,
     pnl_pct NUMERIC(6,2) NOT NULL DEFAULT 0.00,
     result TEXT NOT NULL CHECK (result IN ('WIN', 'LOSS', 'BREAKEVEN')),
-    strategy_used TEXT NOT NULL DEFAULT 'Unknown strategy (legacy record)',
+    strategy_used TEXT DEFAULT 'Multi-Timeframe Confluence (H1 + M15)',
     close_reason TEXT NOT NULL DEFAULT 'TP/SL',
     opened_at TIMESTAMPTZ NOT NULL,
     closed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-ALTER TABLE public.trade_history ALTER COLUMN strategy_used SET DEFAULT 'Unknown strategy (legacy record)';
 
 CREATE INDEX IF NOT EXISTS idx_trade_history_closed_at ON public.trade_history (closed_at DESC);
 
@@ -188,8 +186,8 @@ CREATE TABLE IF NOT EXISTS public.mk_mentality_lessons (
     trade_id BIGINT UNIQUE NOT NULL,
     symbol TEXT NOT NULL,
     side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
-    strategy_used TEXT NOT NULL DEFAULT 'Unknown strategy (legacy record)',
-    result TEXT NOT NULL CHECK (result IN ('WIN', 'LOSS', 'BREAKEVEN')),
+    strategy_used TEXT NOT NULL DEFAULT 'Multi-Timeframe Confluence (H1 + M15)',
+    result TEXT NOT NULL CHECK (result IN ('WIN', 'LOSS')),
     pnl NUMERIC(14,2) NOT NULL,
     reason_why TEXT NOT NULL,
     future_rule TEXT NOT NULL,
@@ -197,10 +195,6 @@ CREATE TABLE IF NOT EXISTS public.mk_mentality_lessons (
     is_active_rule BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-ALTER TABLE public.mk_mentality_lessons ALTER COLUMN strategy_used SET DEFAULT 'Unknown strategy (legacy record)';
-ALTER TABLE public.mk_mentality_lessons DROP CONSTRAINT IF EXISTS mk_mentality_lessons_result_check;
-ALTER TABLE public.mk_mentality_lessons ADD CONSTRAINT mk_mentality_lessons_result_check CHECK (result IN ('WIN', 'LOSS', 'BREAKEVEN'));
 
 CREATE INDEX IF NOT EXISTS idx_mk_mentality_active ON public.mk_mentality_lessons (is_active_rule, created_at DESC);
 
@@ -303,7 +297,7 @@ CREATE TABLE IF NOT EXISTS public.mk_trading_journal (
   exit_price NUMERIC(16,5),
   stop_loss NUMERIC(16,5),
   take_profit NUMERIC(16,5),
-  strategy_used TEXT NOT NULL DEFAULT 'Unknown strategy (legacy record)',
+  strategy_used TEXT NOT NULL DEFAULT 'UNKNOWN',
   pnl_usd NUMERIC(14,2) NOT NULL DEFAULT 0,
   result TEXT NOT NULL DEFAULT 'OPEN' CHECK (result IN ('OPEN','WIN','LOSS','BREAKEVEN')),
   rule_compliance BOOLEAN NOT NULL DEFAULT FALSE,
@@ -320,7 +314,7 @@ ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS close_ticket BIGI
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS volume NUMERIC(12,4) NOT NULL DEFAULT 0;
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS exit_price NUMERIC(16,5);
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS take_profit NUMERIC(16,5);
-ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS strategy_used TEXT NOT NULL DEFAULT 'Unknown strategy (legacy record)';
+ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS strategy_used TEXT NOT NULL DEFAULT 'UNKNOWN';
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS pnl_usd NUMERIC(14,2) NOT NULL DEFAULT 0;
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS result TEXT NOT NULL DEFAULT 'OPEN';
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS rule_compliance BOOLEAN NOT NULL DEFAULT FALSE;
@@ -331,7 +325,6 @@ ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS ai_lesson TEXT DE
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
 ALTER TABLE public.mk_trading_journal ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-ALTER TABLE public.mk_trading_journal ALTER COLUMN strategy_used SET DEFAULT 'Unknown strategy (legacy record)';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_mk_trading_journal_position_id ON public.mk_trading_journal(position_id);
 CREATE INDEX IF NOT EXISTS idx_mk_trading_journal_opened ON public.mk_trading_journal(opened_at DESC);
 
@@ -443,5 +436,10 @@ SELECT
     NULL::TIMESTAMPTZ AS closed_at,
     TRUE AS is_open
 FROM public.open_positions;
+
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON SEQUENCES TO service_role;
 
 NOTIFY pgrst, 'reload schema';

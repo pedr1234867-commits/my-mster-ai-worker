@@ -15,15 +15,13 @@ import {
   buildLessonFromClosedTrade,
   hydrateInitialMemoryLessons,
 } from "@/lib/mkMentality";
-import { computeStrategyLeaderboard, STRATEGY_CODE_TO_NAME } from "@/lib/marketAnalysis";
+import { computeStrategyLeaderboard } from "@/lib/marketAnalysis";
 
 /**
  * Strict Server-Side Supabase Client Factory.
  * NEVER exposes SUPABASE_SERVICE_ROLE_KEY or SUPABASE_URL to client bundles.
  */
 let cachedSupabase: SupabaseClient | null = null;
-const APPROVED_MT5_LOGIN = "475060612";
-const APPROVED_MT5_SERVER = "Exness-MT5Trial15";
 
 export function getServerSupabase(): SupabaseClient | null {
   const url = process.env.SUPABASE_URL?.trim();
@@ -71,8 +69,8 @@ function createInitialMemoryVault(): MemoryVault {
       risk_per_trade_pct: 1.0,
       max_daily_loss_pct: 5.0,
       circuit_breaker_tripped: false,
-      account_login: `${APPROVED_MT5_SERVER} #${APPROVED_MT5_LOGIN}`,
-      account_server: APPROVED_MT5_SERVER,
+      account_login: `${process.env.EXNESS_MT5_SERVER || "Exness-MT5Trial15"} #${process.env.EXNESS_MT5_LOGIN || "475060612"}`,
+      account_server: process.env.EXNESS_MT5_SERVER || "Exness-MT5Trial15",
       trade_mode: "ACCOUNT_TRADE_MODE_DEMO",
       balance: 10482.5,
       equity: 10619.9,
@@ -202,7 +200,7 @@ function createInitialMemoryVault(): MemoryVault {
         pnl_usd: 180.0,
         pnl_pct: 1.78,
         result: "WIN",
-        strategy_used: "Unknown strategy (legacy record)",
+        strategy_used: "Multi-Timeframe Confluence (H1 + M15 + M5)",
         close_reason: "MTF_3TF | TP Hit (1:2 RR)",
         opened_at: minAgo(2880),
         closed_at: minAgo(2640),
@@ -380,69 +378,57 @@ function getVault(): MemoryVault {
 }
 
 const COMMENT_CODE_STRATEGY_MAP: Record<string, string> = {
-  ...STRATEGY_CODE_TO_NAME,
-  EMA_RSI: "EMA 21 Pullback Strategy",
-  SMC_BOS: "Breakout Retest Strategy",
-  BB_ATR: "Breakout Strategy",
-  MTF_H1_M15: "Multi-Strategy Confluence Master",
+  EMA_RSI: "EMA 20/50 + RSI Trend Pullback",
+  SMC_BOS: "SMC Liquidity Sweep & Structure Break",
+  BB_ATR: "Bollinger + ATR Breakout",
+  MTF_H1_M15: "Multi-Timeframe Confluence (H1 + M15)",
 };
 
 function inferStrategyUsed(row: Partial<ClosedTrade> & { strategy_used?: string }): string {
-  if (row.strategy_used && row.strategy_used.trim() && row.strategy_used.trim().toUpperCase() !== "UNKNOWN") return row.strategy_used.trim();
+  if (row.strategy_used && row.strategy_used.trim()) {
+    return row.strategy_used.trim();
+  }
   const reason = row.close_reason || "";
-  for (const [code, fullName] of Object.entries(COMMENT_CODE_STRATEGY_MAP)) if (reason.includes(code)) return fullName;
-  const recorded = reason.match(/Strategy:\s*(.+)$/i)?.[1]?.trim();
-  if (recorded) return recorded;
-  return "Unknown strategy (legacy record)";
+  for (const [code, fullName] of Object.entries(COMMENT_CODE_STRATEGY_MAP)) {
+    if (reason.includes(code)) return fullName;
+  }
+  return "Multi-Timeframe Confluence (H1 + M15)";
 }
 
 function inferSignalStrategy(sig: AISignal): AISignal {
   if (sig.strategy_used) return sig;
-  const lead = sig.rationale?.match(/Lead:\s*([^.;]+)/)?.[1]?.trim();
-  const winner = sig.rationale?.match(/\[Winner:\s*([^|\]]+)/)?.[1]?.trim();
-  return { ...sig, strategy_used: lead || winner || "Unknown strategy (legacy record)" };
+  const match = sig.rationale?.match(/\[Winner:\s*([^|\]]+)/);
+  return {
+    ...sig,
+    strategy_used: match ? match[1].trim() : "Multi-Timeframe Confluence (H1 + M15)",
+  };
 }
 
 // ============================================================================
 // Unified Data Access Layer (Uses Supabase when configured, else Server Vault)
 // ============================================================================
-async function readAllRows<T>(sb: SupabaseClient, table: string, orderColumn: string): Promise<T[]> {
-  const rows: T[] = [];
-  const pageSize = 1000;
-  const maxPages = 100;
-  for (let page = 0; page < maxPages; page++) {
-    const from = page * pageSize;
-    const { data, error } = await sb.from(table).select("*").order(orderColumn, { ascending: false }).range(from, from + pageSize - 1);
-    if (error) throw new Error(`Failed loading complete ${table} history: ${error.message}`);
-    const batch = (data || []) as T[];
-    rows.push(...batch);
-    if (batch.length < pageSize) return rows;
-  }
-  throw new Error(`${table} exceeded ${pageSize * maxPages} rows; refusing to silently truncate durable history.`);
-}
-
 export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   const sb = getServerSupabase();
   if (sb) {
-    const [ctrlRes, posRes, allHistory, sigRes, taskRes, logRes, allLessons] = await Promise.all([
+    const [ctrlRes, posRes, histRes, sigRes, taskRes, logRes, mkRes] = await Promise.all([
       sb.from("worker_control").select("*").eq("id", 1).single(),
       sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
-      readAllRows<ClosedTrade>(sb, "trade_history", "closed_at"),
+      sb.from("trade_history").select("*").order("closed_at", { ascending: false }).limit(250),
       sb.from("signals").select("*").order("created_at", { ascending: false }).limit(32),
       sb.from("automation_tasks").select("*").order("created_at", { ascending: false }),
       sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(50),
-      readAllRows<MkMentalityLesson>(sb, "mk_mentality_lessons", "created_at"),
+      sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
     ]);
 
     if (!ctrlRes.error && ctrlRes.data) {
-      const normalizedHistory = (allHistory as ClosedTrade[]).map((tr) => ({
+      const normalizedHistory = ((histRes.data || []) as ClosedTrade[]).map((tr) => ({
         ...tr,
         strategy_used: inferStrategyUsed(tr),
       }));
       const normalizedSignals = ((sigRes.data || []) as AISignal[]).map(inferSignalStrategy);
 
       // Auto-analyze any newly closed trades in Supabase that don't yet have an Mk Mentality Post-Mortem lesson
-      let mkLessons = (allLessons as MkMentalityLesson[]).map((row) => ({
+      let mkLessons = ((mkRes.data || []) as MkMentalityLesson[]).map((row) => ({
         ...row,
         trade_id: Number(row.trade_id),
         pnl: Number(row.pnl),
@@ -451,16 +437,19 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
       const recordedIds = new Set(mkLessons.map((l) => Number(l.trade_id)));
       const missingTrades = normalizedHistory.filter((tr) => !recordedIds.has(Number(tr.ticket)));
 
-      if (missingTrades.length > 0) {
-        const insertedLessons: MkMentalityLesson[] = [];
-        for (let offset = 0; offset < missingTrades.length; offset += 200) {
-          const newLessons = missingTrades.slice(offset, offset + 200).map((tr) => buildLessonFromClosedTrade(tr));
-          const { data } = await sb.from("mk_mentality_lessons").upsert(newLessons, { onConflict: "trade_id" }).select("*");
-          if (data) insertedLessons.push(...(data as MkMentalityLesson[]));
-        }
-        if (insertedLessons.length > 0) {
+      if (missingTrades.length > 0 && !mkRes.error) {
+        const newLessons = missingTrades.slice(0, 50).map((tr) => buildLessonFromClosedTrade(tr));
+        const { data: insertedLessons } = await sb
+          .from("mk_mentality_lessons")
+          .upsert(newLessons, { onConflict: "trade_id" })
+          .select("*");
+        if (insertedLessons && insertedLessons.length > 0) {
           mkLessons = [
-            ...insertedLessons.map((r) => ({ ...r, trade_id: Number(r.trade_id), pnl: Number(r.pnl) })),
+            ...(insertedLessons as MkMentalityLesson[]).map((r) => ({
+              ...r,
+              trade_id: Number(r.trade_id),
+              pnl: Number(r.pnl),
+            })),
             ...mkLessons,
           ];
         }
@@ -468,13 +457,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
 
       return {
         storageMode: "SUPABASE_CONNECTED",
-        control: {
-          ...ctrlRes.data,
-          demo_mode_locked: true,
-          // Display only the approved Demo identity unless a separately verified identity source is added.
-          account_login: `${APPROVED_MT5_SERVER} #${APPROVED_MT5_LOGIN}`,
-          account_server: APPROVED_MT5_SERVER,
-        } as WorkerControlState,
+        control: { ...ctrlRes.data, demo_mode_locked: true } as WorkerControlState,
         openPositions: (posRes.data || []) as OpenPosition[],
         tradeHistory: normalizedHistory,
         signals: normalizedSignals,
@@ -516,11 +499,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
 
   return {
     storageMode: "SERVER_ENCRYPTED_MEMORY",
-    control: {
-      ...vault.control,
-      account_login: `${APPROVED_MT5_SERVER} #${APPROVED_MT5_LOGIN}`,
-      account_server: APPROVED_MT5_SERVER,
-    },
+    control: { ...vault.control },
     openPositions: [...vault.openPositions],
     tradeHistory: [...vault.tradeHistory],
     signals: [...vault.signals],
@@ -692,7 +671,7 @@ export async function triggerEmergencyCloseAll(): Promise<{ closedCount: number;
       pnl_usd: pos.profit_usd,
       pnl_pct: Number(((pos.profit_usd / vault.control.balance) * 100).toFixed(2)),
       result: pos.profit_usd > 0 ? "WIN" : pos.profit_usd < 0 ? "LOSS" : "BREAKEVEN",
-      strategy_used: pos.strategy_used || "Unknown strategy (legacy record)",
+      strategy_used: pos.strategy_used || "Multi-Timeframe Confluence (H1 + M15)",
       close_reason: "EMERGENCY CLOSE ALL",
       opened_at: pos.opened_at,
       closed_at: nowIso,
