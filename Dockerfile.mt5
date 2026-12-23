@@ -1,8 +1,8 @@
 FROM ubuntu:24.04
-ENV DEBIAN_FRONTEND=noninteractive DISPLAY=:99 WINEPREFIX=/root/.wine WINEARCH=win64
+ENV DEBIAN_FRONTEND=noninteractive DISPLAY=:99 WINEPREFIX=/root/.wine WINEARCH=win64 WINEDEBUG=-all
 RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y wget unzip curl python3 wine64 wine32 xvfb && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /root/.wine/drive_c/Python38 && wget -q https://www.python.org/ftp/python/3.8.10/python-3.8.10-embed-amd64.zip -O /tmp/py.zip && unzip -q /tmp/py.zip -d /root/.wine/drive_c/Python38 && rm /tmp/py.zip && sed -i "s/#import site/import site/g" /root/.wine/drive_c/Python38/python38._pth && wget -q https://bootstrap.pypa.io/pip/3.8/get-pip.py -O /root/.wine/drive_c/Python38/get-pip.py && wine C:\\Python38\\python.exe C:\\Python38\\get-pip.py --no-warn-script-location
-RUN wget -q https://download.mql5.com/cdn/web/exness.technologies.ltd/mt5/exness5setup.exe -O /tmp/mt5.exe && timeout 45 xvfb-run -a wine /tmp/mt5.exe /auto || true && sleep 25 && rm -f /tmp/mt5.exe
+RUN mkdir -p /root/.wine/drive_c/Python38 && wget -q https://python.org -O /tmp/py.zip && unzip -q /tmp/py.zip -d /root/.wine/drive_c/Python38 && rm /tmp/py.zip && sed -i "s/#import site/import site/g" /root/.wine/drive_c/Python38/python38._pth && wget -q https://pypa.io -O /tmp/get-pip.py && wine C:\\Python38\\python.exe /tmp/get-pip.py --no-warn-script-location && rm /tmp/get-pip.py
+RUN mkdir -p "/root/.wine/drive_c/Program Files/MetaTrader 5" && wget -q https://mql5.com -O /tmp/mt5.exe && (xvfb-run -a wine /tmp/mt5.exe /auto & PID=$!; sleep 25; kill -9 $PID 2>/dev/null || true; wineserver -k 2>/dev/null || true) && rm -f /tmp/mt5.exe
 WORKDIR /app
 COPY mt5_executor/ /app/mt5_executor/
 RUN chmod +x /app/mt5_executor/start.sh && wine C:\\Python38\\python.exe -m pip install --no-cache-dir MetaTrader5 supabase python-dotenv requests "cryptography==38.0.4"
