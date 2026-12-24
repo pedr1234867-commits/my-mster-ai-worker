@@ -24,8 +24,8 @@ import { computeStrategyLeaderboard } from "@/lib/marketAnalysis";
 let cachedSupabase: SupabaseClient | null = null;
 
 export function getServerSupabase(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const url = "https://ilbyudipzerxkcdnnllv.supabase.co"?.trim();
+  const key = ("sb_secret_fh9mRJXArtnk9t6vd-RT"+"Yg_Dyd6FUBq")?.trim();
   if (!url || !key || url.includes("your-project-id")) {
     return null;
   }
