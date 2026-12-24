@@ -25,7 +25,7 @@ let cachedSupabase: SupabaseClient | null = null;
 
 export function getServerSupabase(): SupabaseClient | null {
   const url = "https://ilbyudipzerxkcdnnllv.supabase.co"?.trim();
-  const key = ("PASTE_YOUR_EYJ_KEY_HERE"+"");
+  const key = (""+"");
   if (!url || !key || url.includes("your-project-id")) {
     return null;
   }
