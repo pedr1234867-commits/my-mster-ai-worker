@@ -18,6 +18,9 @@ export const SUPABASE_PUBLIC_ANON_KEY = (
 
 let browserClient: SupabaseClient | null = null;
 
+export const noStoreFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, cache: "no-store" });
+
 export function getBrowserSupabase(): SupabaseClient | null {
   if (!SUPABASE_PUBLIC_URL || !SUPABASE_PUBLIC_ANON_KEY || SUPABASE_PUBLIC_URL.includes("your-project-id")) {
     return null;
@@ -25,6 +28,7 @@ export function getBrowserSupabase(): SupabaseClient | null {
   if (!browserClient) {
     browserClient = createClient(SUPABASE_PUBLIC_URL, SUPABASE_PUBLIC_ANON_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: noStoreFetch },
     });
   }
   return browserClient;

@@ -18,6 +18,7 @@ import {
   normalizeMkLesson,
   normalizeOpenPosition,
   normalizeWorkerControl,
+  noStoreFetch,
   SUPABASE_PUBLIC_ANON_KEY,
   SUPABASE_PUBLIC_URL,
 } from "@/lib/supabaseClient";
@@ -42,6 +43,7 @@ export function getServerSupabase(): SupabaseClient | null {
   if (!cachedSupabase) {
     cachedSupabase = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: noStoreFetch },
     });
   }
   return cachedSupabase;
@@ -74,6 +76,7 @@ function getDashboardReadSupabase(): { client: SupabaseClient; hasServiceRole: b
   if (!cachedReadSupabase) {
     cachedReadSupabase = createClient(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch: noStoreFetch },
     });
   }
   return { client: cachedReadSupabase, hasServiceRole: false };

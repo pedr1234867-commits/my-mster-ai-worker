@@ -76,6 +76,18 @@ MIN_SIGNAL_CONFIDENCE = 78       # Minimum AI confidence score to execute
 MIN_CONFLUENCE_COUNT = 5         # Mandatory >= 5/8 institutional strategies in agreement
 BASE_SYMBOLS = ["XAUUSD", "EURUSD", "GBPUSD", "BTCUSD"]
 EXNESS_SUFFIX_CANDIDATES = ["", "m", "c", ".a", "pro", "_i"]
+DEFAULT_HISTORY_SYNC_START_ISO = "2026-12-25T00:00:00+00:00"
+
+
+def get_history_sync_floor_utc() -> datetime:
+    raw = (os.getenv("HISTORY_SYNC_START_ISO") or DEFAULT_HISTORY_SYNC_START_ISO).strip()
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except Exception:
+        return datetime.fromisoformat(DEFAULT_HISTORY_SYNC_START_ISO)
 
 STRATEGY_CODE_MAP: Dict[str, str] = {
     "EMA_RSI": "EMA 20/50/200 + RSI Trend Pullback",
@@ -1179,10 +1191,12 @@ class ExnessMT5Worker:
             self.process_pending_signals(float(acct.equity), risk_pct)
 
     def sync_closed_history(self, balance: float) -> float:
-        start = datetime.now(timezone.utc) - timedelta(days=35)
+        history_floor_utc = get_history_sync_floor_utc()
+        rolling_start = datetime.now(timezone.utc) - timedelta(days=35)
+        start = max(rolling_start, history_floor_utc)
         end = datetime.now(timezone.utc) + timedelta(minutes=5)
         deals = mt5.history_deals_get(start, end) or []
-        orders = mt5.history_orders_get(start, end) or []
+        orders = mt5.history_orders_get(start - timedelta(days=7), end) or []
         reverse_map = {v: k for k, v in self.symbol_map.items()}
 
         # Index entry deals & historical orders by position_id so Entry Price, SL, TP & Strategy are accurate
@@ -1202,6 +1216,9 @@ class ExnessMT5Worker:
         total = 0
         for d in deals:
             if d.entry != mt5.DEAL_ENTRY_OUT:
+                continue
+            deal_closed_dt = datetime.fromtimestamp(d.time, tz=timezone.utc)
+            if deal_closed_dt < history_floor_utc:
                 continue
             pnl = round(float(d.profit + d.swap + d.commission), 2)
             total += 1
