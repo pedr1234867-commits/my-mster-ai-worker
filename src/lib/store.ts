@@ -16,16 +16,25 @@ import {
   hydrateInitialMemoryLessons,
 } from "@/lib/mkMentality";
 import { computeStrategyLeaderboard } from "@/lib/marketAnalysis";
+import {
+  normalizeClosedTrade,
+  normalizeMkLesson,
+  normalizeOpenPosition,
+  normalizeWorkerControl,
+  SUPABASE_PUBLIC_ANON_KEY,
+  SUPABASE_PUBLIC_URL,
+} from "@/lib/supabaseClient";
 
 /**
  * Strict Server-Side Supabase Client Factory.
  * NEVER exposes SUPABASE_SERVICE_ROLE_KEY or SUPABASE_URL to client bundles.
  */
 let cachedSupabase: SupabaseClient | null = null;
+let cachedReadSupabase: SupabaseClient | null = null;
 
 export function getServerSupabase(): SupabaseClient | null {
-  const url = "https://ilbyudipzerxkcdnnllv.supabase.co"?.trim();
-  const key = (""+"");
+  const url = process.env.SUPABASE_URL?.trim();
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key || url.includes("your-project-id")) {
     return null;
   }
@@ -35,6 +44,38 @@ export function getServerSupabase(): SupabaseClient | null {
     });
   }
   return cachedSupabase;
+}
+
+/**
+ * Read-only Supabase client for dashboard telemetry.
+ * Prefers server service-role when available, otherwise falls back to the configured
+ * Supabase URL + anon key so live worker_control, open_positions, trade_history, and
+ * mk_mentality_lessons always load directly from Supabase instead of simulated defaults.
+ */
+function getDashboardReadSupabase(): { client: SupabaseClient; hasServiceRole: boolean } | null {
+  const serviceClient = getServerSupabase();
+  if (serviceClient) {
+    return { client: serviceClient, hasServiceRole: true };
+  }
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    SUPABASE_PUBLIC_URL
+  ).trim();
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    SUPABASE_PUBLIC_ANON_KEY
+  ).trim();
+  if (!url || !anonKey || url.includes("your-project-id")) {
+    return null;
+  }
+  if (!cachedReadSupabase) {
+    cachedReadSupabase = createClient(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+  }
+  return { client: cachedReadSupabase, hasServiceRole: false };
 }
 
 // ============================================================================
@@ -63,217 +104,28 @@ function createInitialMemoryVault(): MemoryVault {
   return {
     control: {
       id: 1,
-      ai_worker_running: true,
+      ai_worker_running: false,
       demo_mode_locked: true,
       emergency_close_all: false,
       risk_per_trade_pct: 1.0,
       max_daily_loss_pct: 5.0,
       circuit_breaker_tripped: false,
-      account_login: `${process.env.EXNESS_MT5_SERVER || "Exness-MT5Trial15"} #${process.env.EXNESS_MT5_LOGIN || "475060612"}`,
+      account_login: `Exness Demo #${process.env.EXNESS_MT5_LOGIN || "475060612"}`,
       account_server: process.env.EXNESS_MT5_SERVER || "Exness-MT5Trial15",
       trade_mode: "ACCOUNT_TRADE_MODE_DEMO",
-      balance: 10482.5,
-      equity: 10619.9,
-      day_start_equity: 10390.0,
-      margin_free: 9842.15,
-      todays_pnl_usd: 229.9,
-      todays_pnl_pct: 2.21,
-      win_rate_pct: 71.4,
-      mt5_heartbeat_at: minAgo(0.05),
-      ai_last_scan_at: minAgo(0.4),
+      balance: 0,
+      equity: 0,
+      day_start_equity: 0,
+      margin_free: 0,
+      todays_pnl_usd: 0,
+      todays_pnl_pct: 0,
+      win_rate_pct: 0,
+      mt5_heartbeat_at: null,
+      ai_last_scan_at: null,
       updated_at: now.toISOString(),
     },
-    openPositions: [
-      {
-        ticket: 88492011,
-        symbol: "XAUUSD",
-        mt5_symbol: "XAUUSDm",
-        side: "BUY",
-        volume: 0.18,
-        open_price: 2654.2,
-        current_price: 2661.05,
-        stop_loss: 2648.4,
-        take_profit: 2665.8,
-        profit_usd: 123.3,
-        swap_usd: 0.0,
-        magic_number: 202605,
-        comment: "AI_15m_88",
-        opened_at: minAgo(47),
-        synced_at: now.toISOString(),
-      },
-      {
-        ticket: 88492049,
-        symbol: "EURUSD",
-        mt5_symbol: "EURUSDm",
-        side: "SELL",
-        volume: 0.45,
-        open_price: 1.0584,
-        current_price: 1.0571,
-        stop_loss: 1.0604,
-        take_profit: 1.0544,
-        profit_usd: 58.5,
-        swap_usd: 0.0,
-        magic_number: 202605,
-        comment: "AI_1h_82",
-        opened_at: minAgo(92),
-        synced_at: now.toISOString(),
-      },
-      {
-        ticket: 88492077,
-        symbol: "BTCUSD",
-        mt5_symbol: "BTCUSDm",
-        side: "BUY",
-        volume: 0.08,
-        open_price: 98420.0,
-        current_price: 98365.0,
-        stop_loss: 97680.0,
-        take_profit: 99900.0,
-        profit_usd: -44.4,
-        swap_usd: 0.0,
-        magic_number: 202605,
-        comment: "AI_15m_79",
-        opened_at: minAgo(18),
-        synced_at: now.toISOString(),
-      },
-    ],
-    tradeHistory: [
-      {
-        ticket: 88491802,
-        symbol: "XAUUSD",
-        side: "BUY",
-        volume: 0.2,
-        entry_price: 2639.5,
-        close_price: 2651.1,
-        stop_loss: 2633.7,
-        take_profit: 2651.1,
-        pnl_usd: 232.0,
-        pnl_pct: 2.26,
-        result: "WIN",
-        strategy_used: "SMC Liquidity Sweep & FVG",
-        close_reason: "SMC_FVG | TP Hit (1:2 RR)",
-        opened_at: minAgo(280),
-        closed_at: minAgo(195),
-      },
-      {
-        ticket: 88491744,
-        symbol: "GBPUSD",
-        side: "SELL",
-        volume: 0.4,
-        entry_price: 1.2742,
-        close_price: 1.2764,
-        stop_loss: 1.2764,
-        take_profit: 1.2698,
-        pnl_usd: -88.0,
-        pnl_pct: -0.85,
-        result: "LOSS",
-        strategy_used: "EMA 20/50/200 + RSI Trend Pullback",
-        close_reason: "EMA_RSI | SL Protected (1% Risk)",
-        opened_at: minAgo(410),
-        closed_at: minAgo(355),
-      },
-      {
-        ticket: 88491619,
-        symbol: "BTCUSD",
-        side: "BUY",
-        volume: 0.1,
-        entry_price: 96850.0,
-        close_price: 98310.0,
-        stop_loss: 96120.0,
-        take_profit: 98310.0,
-        pnl_usd: 146.0,
-        pnl_pct: 1.43,
-        result: "WIN",
-        strategy_used: "ICT London/NY Killzone Breakout",
-        close_reason: "ICT_KILL | TP Hit (1:2 RR)",
-        opened_at: minAgo(620),
-        closed_at: minAgo(490),
-      },
-      {
-        ticket: 88491503,
-        symbol: "EURUSD",
-        side: "BUY",
-        volume: 0.5,
-        entry_price: 1.0532,
-        close_price: 1.0568,
-        stop_loss: 1.0514,
-        take_profit: 1.0568,
-        pnl_usd: 180.0,
-        pnl_pct: 1.78,
-        result: "WIN",
-        strategy_used: "Multi-Timeframe Confluence (H1 + M15 + M5)",
-        close_reason: "MTF_3TF | TP Hit (1:2 RR)",
-        opened_at: minAgo(2880),
-        closed_at: minAgo(2640),
-      },
-      {
-        ticket: 88491410,
-        symbol: "XAUUSD",
-        side: "SELL",
-        volume: 0.16,
-        entry_price: 2648.0,
-        close_price: 2653.9,
-        stop_loss: 2653.9,
-        take_profit: 2636.2,
-        pnl_usd: -94.4,
-        pnl_pct: -0.92,
-        result: "LOSS",
-        strategy_used: "Bollinger + ATR Volatility Breakout",
-        close_reason: "BB_ATR | SL Protected (1% Risk)",
-        opened_at: minAgo(5900),
-        closed_at: minAgo(5780),
-      },
-      {
-        ticket: 88491288,
-        symbol: "GBPUSD",
-        side: "BUY",
-        volume: 0.38,
-        entry_price: 1.2688,
-        close_price: 1.2736,
-        stop_loss: 1.2664,
-        take_profit: 1.2736,
-        pnl_usd: 182.4,
-        pnl_pct: 1.81,
-        result: "WIN",
-        strategy_used: "Fibonacci 0.618-0.786 Golden Zone",
-        close_reason: "FIB_GOLD | TP Hit (1:2 RR)",
-        opened_at: minAgo(12960),
-        closed_at: minAgo(12790),
-      },
-      {
-        ticket: 88491105,
-        symbol: "XAUUSD",
-        side: "BUY",
-        volume: 0.15,
-        entry_price: 2628.4,
-        close_price: 2639.2,
-        stop_loss: 2623.0,
-        take_profit: 2639.2,
-        pnl_usd: 162.0,
-        pnl_pct: 1.62,
-        result: "WIN",
-        strategy_used: "Supply & Demand Zone Rejection",
-        close_reason: "SD_ZONE | TP Hit (1:2 RR)",
-        opened_at: minAgo(21600),
-        closed_at: minAgo(21400),
-      },
-      {
-        ticket: 88491042,
-        symbol: "EURUSD",
-        side: "SELL",
-        volume: 0.42,
-        entry_price: 1.0612,
-        close_price: 1.0574,
-        stop_loss: 1.0631,
-        take_profit: 1.0574,
-        pnl_usd: 159.6,
-        pnl_pct: 1.58,
-        result: "WIN",
-        strategy_used: "MACD + Momentum Divergence Sniper",
-        close_reason: "MACD_DIV | TP Hit (1:2 RR)",
-        opened_at: minAgo(28400),
-        closed_at: minAgo(28120),
-      },
-    ],
+    openPositions: [],
+    tradeHistory: [],
     signals: [],
     tasks: [
       {
@@ -408,8 +260,9 @@ function inferSignalStrategy(sig: AISignal): AISignal {
 // Unified Data Access Layer (Uses Supabase when configured, else Server Vault)
 // ============================================================================
 export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
-  const sb = getServerSupabase();
-  if (sb) {
+  const sbConn = getDashboardReadSupabase();
+  if (sbConn) {
+    const { client: sb, hasServiceRole } = sbConn;
     const [ctrlRes, posRes, histRes, sigRes, taskRes, logRes, mkRes] = await Promise.all([
       sb.from("worker_control").select("*").eq("id", 1).single(),
       sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
@@ -421,48 +274,59 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     ]);
 
     if (!ctrlRes.error && ctrlRes.data) {
-      const normalizedHistory = ((histRes.data || []) as ClosedTrade[]).map((tr) => ({
-        ...tr,
-        strategy_used: inferStrategyUsed(tr),
-      }));
-      const normalizedSignals = ((sigRes.data || []) as AISignal[]).map(inferSignalStrategy);
+      const normalizedControl = normalizeWorkerControl(ctrlRes.data as Record<string, unknown>);
+      const normalizedOpenPositions = ((posRes.data || []) as Record<string, unknown>[]).map(
+        normalizeOpenPosition
+      );
+      const normalizedHistory = ((histRes.data || []) as Record<string, unknown>[]).map((row) => {
+        const tr = normalizeClosedTrade(row);
+        return {
+          ...tr,
+          strategy_used: inferStrategyUsed(tr),
+        };
+      });
+      const fallbackVault = getVault();
+      const normalizedSignals =
+        !sigRes.error && sigRes.data
+          ? ((sigRes.data || []) as AISignal[]).map(inferSignalStrategy)
+          : [...fallbackVault.signals];
 
       // Auto-analyze any newly closed trades in Supabase that don't yet have an Mk Mentality Post-Mortem lesson
-      let mkLessons = ((mkRes.data || []) as MkMentalityLesson[]).map((row) => ({
-        ...row,
-        trade_id: Number(row.trade_id),
-        pnl: Number(row.pnl),
-      }));
+      let mkLessons = ((mkRes.data || []) as Record<string, unknown>[]).map(normalizeMkLesson);
 
-      const recordedIds = new Set(mkLessons.map((l) => Number(l.trade_id)));
-      const missingTrades = normalizedHistory.filter((tr) => !recordedIds.has(Number(tr.ticket)));
+      if (hasServiceRole) {
+        const recordedIds = new Set(mkLessons.map((l) => Number(l.trade_id)));
+        const missingTrades = normalizedHistory.filter((tr) => !recordedIds.has(Number(tr.ticket)));
 
-      if (missingTrades.length > 0 && !mkRes.error) {
-        const newLessons = missingTrades.slice(0, 50).map((tr) => buildLessonFromClosedTrade(tr));
-        const { data: insertedLessons } = await sb
-          .from("mk_mentality_lessons")
-          .upsert(newLessons, { onConflict: "trade_id" })
-          .select("*");
-        if (insertedLessons && insertedLessons.length > 0) {
-          mkLessons = [
-            ...(insertedLessons as MkMentalityLesson[]).map((r) => ({
-              ...r,
-              trade_id: Number(r.trade_id),
-              pnl: Number(r.pnl),
-            })),
-            ...mkLessons,
-          ];
+        if (missingTrades.length > 0 && !mkRes.error) {
+          const newLessons = missingTrades.slice(0, 50).map((tr) => buildLessonFromClosedTrade(tr));
+          const { data: insertedLessons } = await sb
+            .from("mk_mentality_lessons")
+            .upsert(newLessons, { onConflict: "trade_id" })
+            .select("*");
+          if (insertedLessons && insertedLessons.length > 0) {
+            mkLessons = [
+              ...(insertedLessons as Record<string, unknown>[]).map(normalizeMkLesson),
+              ...mkLessons,
+            ];
+          }
         }
       }
 
       return {
         storageMode: "SUPABASE_CONNECTED",
-        control: { ...ctrlRes.data, demo_mode_locked: true } as WorkerControlState,
-        openPositions: (posRes.data || []) as OpenPosition[],
+        control: normalizedControl,
+        openPositions: normalizedOpenPositions,
         tradeHistory: normalizedHistory,
         signals: normalizedSignals,
-        tasks: (taskRes.data || []) as AutomationTask[],
-        logs: (logRes.data || []) as WorkerLog[],
+        tasks:
+          !taskRes.error && taskRes.data
+            ? (taskRes.data as AutomationTask[])
+            : [...fallbackVault.tasks],
+        logs:
+          !logRes.error && logRes.data
+            ? (logRes.data as WorkerLog[])
+            : [...fallbackVault.logs],
         mkLessons,
         strategyLeaderboard: computeStrategyLeaderboard(normalizedHistory),
       };
@@ -470,31 +334,6 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   }
 
   const vault = getVault();
-  // Gently micro-tick open demo positions in preview mode so floating Equity/PnL feels live
-  let floatingSum = 0;
-  vault.openPositions = vault.openPositions.map((pos) => {
-    const jitterFactor = pos.symbol === "XAUUSD" ? 0.35 : pos.symbol === "BTCUSD" ? 18 : 0.00012;
-    const delta = (Math.sin(Date.now() / 5000 + pos.ticket) * jitterFactor);
-    const nextPrice = Number(
-      (pos.current_price + delta * 0.15).toFixed(
-        pos.symbol === "EURUSD" || pos.symbol === "GBPUSD" ? 5 : 2
-      )
-    );
-    const priceDiff = pos.side === "BUY" ? nextPrice - pos.open_price : pos.open_price - nextPrice;
-    const contractScale =
-      pos.symbol === "XAUUSD" ? 100 : pos.symbol === "BTCUSD" ? 1 : 100000;
-    const profit = Number((priceDiff * pos.volume * contractScale).toFixed(2));
-    floatingSum += profit;
-    return { ...pos, current_price: nextPrice, profit_usd: profit, synced_at: new Date().toISOString() };
-  });
-
-  vault.control.equity = Number((vault.control.balance + floatingSum).toFixed(2));
-  vault.control.todays_pnl_usd = Number(
-    (vault.control.equity - vault.control.day_start_equity).toFixed(2)
-  );
-  vault.control.todays_pnl_pct = Number(
-    ((vault.control.todays_pnl_usd / vault.control.day_start_equity) * 100).toFixed(2)
-  );
   vault.control.demo_mode_locked = true;
 
   return {

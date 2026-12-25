@@ -44,6 +44,7 @@ import LinkOpenerTab from "@/components/LinkOpenerTab";
 import MkMentalityTab from "@/components/MkMentalityTab";
 import MkSecondBrainTab from "@/components/MkSecondBrainTab";
 import LiveMarketWatchStrip from "@/components/LiveMarketWatchStrip";
+import { fetchLiveCoreFromSupabaseClient } from "@/lib/supabaseClient";
 
 interface CommandCenterDashboardProps {
   onLockedOut: () => void;
@@ -89,13 +90,23 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
 
   const fetchSnapshot = useCallback(async () => {
     try {
-      const res = await fetch("/api/dashboard", { cache: "no-store" });
-      if (res.status === 401) {
+      const [apiRes, liveSupabase] = await Promise.all([
+        fetch("/api/dashboard", { cache: "no-store" }),
+        fetchLiveCoreFromSupabaseClient().catch(() => null),
+      ]);
+      if (apiRes.status === 401) {
         onLockedOut();
         return;
       }
-      if (!res.ok) return;
-      const data = (await res.json()) as DashboardSnapshot;
+      if (!apiRes.ok) return;
+      const data = (await apiRes.json()) as DashboardSnapshot;
+      if (liveSupabase) {
+        data.storageMode = "SUPABASE_CONNECTED";
+        data.control = liveSupabase.control;
+        data.openPositions = liveSupabase.openPositions;
+        data.tradeHistory = liveSupabase.tradeHistory;
+        data.mkLessons = liveSupabase.mkLessons;
+      }
       setSnapshot(data);
     } catch {
       // Resilient background retry
