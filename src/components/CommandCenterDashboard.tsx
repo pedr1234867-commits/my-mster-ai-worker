@@ -267,18 +267,24 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
 
   const {
     control,
-    openPositions,
-    tradeHistory,
-    mkLessons,
-    signals,
-    tasks,
-    logs,
+    openPositions = [],
+    tradeHistory = [],
+    mkLessons = [],
+    signals = [],
+    tasks = [],
+    logs = [],
     storageMode,
-    strategyLeaderboard,
+    strategyLeaderboard = [],
   } = snapshot;
-  const pnlPositive = control.todays_pnl_usd >= 0;
+  const safeBalance = Number(control?.balance ?? 0);
+  const safeEquity = Number(control?.equity ?? 0);
+  const safeMarginFree = Number(control?.margin_free ?? 0);
+  const safeTodaysPnlUsd = Number(control?.todays_pnl_usd ?? 0);
+  const safeTodaysPnlPct = Number(control?.todays_pnl_pct ?? 0);
+  const safeWinRatePct = Number(control?.win_rate_pct ?? 0);
+  const pnlPositive = safeTodaysPnlUsd >= 0;
   const totalFloatingPnl = Number(
-    openPositions.reduce((acc, p) => acc + p.profit_usd, 0).toFixed(2)
+    openPositions.reduce((acc, p) => acc + Number(p.profit_usd ?? 0), 0).toFixed(2)
   );
   const floatingWhole = Math.trunc(totalFloatingPnl);
   const floatingBadgePrefix =
@@ -458,7 +464,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
               Exness Demo Balance
             </span>
             <div className="mt-1.5 text-xl sm:text-2xl font-black font-mono tabular-nums text-white">
-              ${control.balance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ${safeBalance.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <p className="mt-1 text-[11px] text-emerald-400 flex items-center gap-1 font-medium">
               <ShieldCheck className="w-3.5 h-3.5" /> Demo Account Verified
@@ -470,10 +476,10 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
               Live Account Equity
             </span>
             <div className="mt-1.5 text-xl sm:text-2xl font-black font-mono tabular-nums text-amber-300">
-              ${control.equity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ${safeEquity.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <p className="mt-1 text-[11px] text-slate-400 font-mono tabular-nums">
-              Free Margin: ${control.margin_free.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+              Free Margin: ${safeMarginFree.toLocaleString("en-US", { minimumFractionDigits: 2 })}
             </p>
           </div>
 
@@ -488,7 +494,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             >
               {pnlPositive ? <TrendingUp className="w-5 h-5" /> : <TrendingDown className="w-5 h-5" />}
               <span>
-                {pnlPositive ? "+" : "-"}${Math.abs(control.todays_pnl_usd).toFixed(2)}
+                {pnlPositive ? "+" : "-"}${Math.abs(safeTodaysPnlUsd).toFixed(2)}
               </span>
             </div>
             <p
@@ -497,7 +503,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
               }`}
             >
               {pnlPositive ? "+" : ""}
-              {control.todays_pnl_pct.toFixed(2)}% vs Day Anchor
+              {safeTodaysPnlPct.toFixed(2)}% vs Day Anchor
             </p>
           </div>
 
@@ -506,7 +512,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
               Strategy Win Rate
             </span>
             <div className="mt-1.5 text-xl sm:text-2xl font-black font-mono tabular-nums text-white">
-              {control.win_rate_pct.toFixed(1)}%
+              {safeWinRatePct.toFixed(1)}%
             </div>
             <p className="mt-1 text-[11px] text-slate-400">
               EMA 20/50/200 + RSI + 1:2 ATR RR
@@ -773,52 +779,63 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/70 font-mono tabular-nums">
-                    {tradeHistory.map((tr) => (
-                      <tr key={tr.ticket} className="hover:bg-slate-900/40">
-                        <td className="py-3 px-4">
-                          <span className="font-bold text-white">{tr.symbol}</span>
-                          <span className="block text-[11px] text-slate-500">#{tr.ticket}</span>
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                              tr.side === "BUY"
-                                ? "bg-emerald-500/10 text-emerald-300"
-                                : "bg-rose-500/10 text-rose-300"
-                            }`}
-                          >
-                            {tr.side} {tr.volume}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-slate-300">
-                          {tr.entry_price} → {tr.close_price}
-                        </td>
-                        <td className="py-3 px-4 text-slate-400 font-sans text-xs">
-                          {tr.close_reason}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-bold ${
-                              tr.result === "WIN"
-                                ? "bg-emerald-500/15 text-emerald-300"
-                                : tr.result === "LOSS"
-                                ? "bg-rose-500/15 text-rose-300"
-                                : "bg-slate-700 text-slate-300"
-                            }`}
-                          >
-                            {tr.result}
-                          </span>
-                        </td>
+                    {tradeHistory.length === 0 ? (
+                      <tr>
                         <td
-                          className={`py-3 px-4 text-right font-bold ${
-                            tr.pnl_usd >= 0 ? "text-emerald-400" : "text-rose-400"
-                          }`}
+                          colSpan={6}
+                          className="py-8 px-4 text-center font-sans text-xs text-slate-500"
                         >
-                          {tr.pnl_usd >= 0 ? "+" : "-"}${Math.abs(tr.pnl_usd).toFixed(2)} ({tr.pnl_pct >= 0 ? "+" : ""}
-                          {tr.pnl_pct}%)
+                          No closed Exness Demo trades recorded yet in Supabase (`trade_history` is empty).
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      tradeHistory.map((tr) => (
+                        <tr key={tr.ticket} className="hover:bg-slate-900/40">
+                          <td className="py-3 px-4">
+                            <span className="font-bold text-white">{tr.symbol}</span>
+                            <span className="block text-[11px] text-slate-500">#{tr.ticket}</span>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                                tr.side === "BUY"
+                                  ? "bg-emerald-500/10 text-emerald-300"
+                                  : "bg-rose-500/10 text-rose-300"
+                              }`}
+                            >
+                              {tr.side} {tr.volume}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-slate-300">
+                            {tr.entry_price} → {tr.close_price}
+                          </td>
+                          <td className="py-3 px-4 text-slate-400 font-sans text-xs">
+                            {tr.close_reason}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                                tr.result === "WIN"
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : tr.result === "LOSS"
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : "bg-slate-700 text-slate-300"
+                              }`}
+                            >
+                              {tr.result}
+                            </span>
+                          </td>
+                          <td
+                            className={`py-3 px-4 text-right font-bold ${
+                              tr.pnl_usd >= 0 ? "text-emerald-400" : "text-rose-400"
+                            }`}
+                          >
+                            {tr.pnl_usd >= 0 ? "+" : "-"}${Math.abs(tr.pnl_usd).toFixed(2)} ({tr.pnl_pct >= 0 ? "+" : ""}
+                            {tr.pnl_pct}%)
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

@@ -11,10 +11,7 @@ import {
   WorkerControlState,
   WorkerLog,
 } from "@/types/system";
-import {
-  buildLessonFromClosedTrade,
-  hydrateInitialMemoryLessons,
-} from "@/lib/mkMentality";
+import { buildLessonFromClosedTrade } from "@/lib/mkMentality";
 import { computeStrategyLeaderboard } from "@/lib/marketAnalysis";
 import {
   normalizeClosedTrade,
@@ -33,7 +30,11 @@ let cachedSupabase: SupabaseClient | null = null;
 let cachedReadSupabase: SupabaseClient | null = null;
 
 export function getServerSupabase(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL?.trim();
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    SUPABASE_PUBLIC_URL
+  ).trim();
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!url || !key || url.includes("your-project-id")) {
     return null;
@@ -218,13 +219,7 @@ function createInitialMemoryVault(): MemoryVault {
 
 function getVault(): MemoryVault {
   if (!globalThis.__EXNESS_PRIVATE_VAULT__) {
-    const initial = createInitialMemoryVault();
-    initial.mkLessons = hydrateInitialMemoryLessons(initial.tradeHistory);
-    globalThis.__EXNESS_PRIVATE_VAULT__ = initial;
-  } else if (!globalThis.__EXNESS_PRIVATE_VAULT__.mkLessons) {
-    globalThis.__EXNESS_PRIVATE_VAULT__.mkLessons = hydrateInitialMemoryLessons(
-      globalThis.__EXNESS_PRIVATE_VAULT__.tradeHistory
-    );
+    globalThis.__EXNESS_PRIVATE_VAULT__ = createInitialMemoryVault();
   }
   return globalThis.__EXNESS_PRIVATE_VAULT__;
 }

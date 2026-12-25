@@ -517,7 +517,11 @@ function NeuralFlowPixelsCanvas({
           const boxY = Math.max(4, Math.min(height - boxH - 4, lastCoord.y - boxH / 2));
           ctx.fillStyle = spec.accent;
           ctx.beginPath();
-          ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(boxX, boxY, boxW, boxH, 4);
+          } else {
+            ctx.rect(boxX, boxY, boxW, boxH);
+          }
           ctx.fill();
 
           ctx.fillStyle = "#04070d";

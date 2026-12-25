@@ -1,5 +1,4 @@
 import "server-only";
-import crypto from "crypto";
 import { AISignal, ClosedTrade, MkMentalityLesson } from "@/types/system";
 
 /**
@@ -163,12 +162,4 @@ export function matchActiveMistakeRule(
   }
 
   return null;
-}
-
-export function hydrateInitialMemoryLessons(trades: ClosedTrade[]): MkMentalityLesson[] {
-  return trades.map((t) => ({
-    id: crypto.randomUUID(),
-    ...buildLessonFromClosedTrade(t),
-    created_at: t.closed_at,
-  }));
 }
