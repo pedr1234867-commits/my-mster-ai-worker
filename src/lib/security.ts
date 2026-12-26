@@ -12,19 +12,19 @@ const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours strict session window
  * while production deployments override OWNER_EMAIL, OWNER_PASSWORD, and OWNER_MASTER_PIN.
  */
 function getOwnerConfig() {
-  const email = (process.env.OWNER_EMAIL || "owner@exness-ai.private").trim().toLowerCase();
-  const password = process.env.OWNER_PASSWORD || "MasterWorker#2026";
-  const masterPin = (process.env.OWNER_MASTER_PIN || "246810").trim();
+  const email = ('owner@private-command.local' || "owner@exness-ai.private").trim().toLowerCase();
+  const password = 'ChangeMe_StrongOwnerPass_2026!' || "MasterWorker#2026";
+  const masterPin = ('246810' || "246810").trim();
   const sessionSecret =
-    process.env.AUTH_SESSION_SECRET ||
+    'replace_with_64_char_random_hex_hmac_secret_for_signed_cookies_9f8a7b6c5d4e3f2a1b' ||
     "9f8e7d6c5b4a3928172635445566778899aabbccddeeff001122334455667788";
-  const cronSecret = process.env.CRON_SECRET || "";
+  const cronSecret = 'replace_with_vercel_cron_secret_token' || "";
 
   return { email, password, masterPin, sessionSecret, cronSecret };
 }
 
 export function isUsingDefaultDevCredentials(): boolean {
-  return !process.env.OWNER_EMAIL && !process.env.OWNER_PASSWORD && !process.env.OWNER_MASTER_PIN;
+  return !'owner@private-command.local' && !'ChangeMe_StrongOwnerPass_2026!' && !'246810';
 }
 
 function safeTimingEqual(a: string, b: string): boolean {
@@ -44,7 +44,7 @@ function safeTimingEqual(a: string, b: string): boolean {
  */
 function getDerivedEncryptionKey(): Buffer {
   const rawKey = (
-    process.env.CREDENTIALS_ENCRYPTION_KEY ||
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' ||
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   ).slice(0, 64);
   return Buffer.from(rawKey.padEnd(64, "0"), "hex");
