@@ -6,25 +6,38 @@ import { NextRequest } from "next/server";
 export const OWNER_COOKIE_NAME = "exness_owner_vault_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours strict session window
 
+const DEFAULT_OWNER_EMAIL = "pedr1234867@gmail.com";
+const PREVIEW_OWNER_EMAIL = "owner@exness-ai.private";
+const DEFAULT_OWNER_PASSWORD = "MasterWorker#2026";
+const DEFAULT_OWNER_PIN = "246810";
+const DEFAULT_SESSION_SECRET =
+  "9f8e7d6c5b4a3928172635445566778899aabbccddeeff001122334455667788";
+const DEFAULT_ENCRYPTION_KEY =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 /**
  * Server-only Owner Credentials.
- * Defaults are provided ONLY if env vars are unset so live preview works out of the box,
- * while production deployments override OWNER_EMAIL, OWNER_PASSWORD, and OWNER_MASTER_PIN.
+ * Uses clean fallback defaults when Vercel/local environment variables are undefined
+ * so owner login and HMAC-SHA256 session cookies always work reliably.
  */
 function getOwnerConfig() {
-  const email = ('owner@private-command.local' || "owner@exness-ai.private").trim().toLowerCase();
-  const password = 'ChangeMe_StrongOwnerPass_2026!' || "MasterWorker#2026";
-  const masterPin = ('246810' || "246810").trim();
-  const sessionSecret =
-    'replace_with_64_char_random_hex_hmac_secret_for_signed_cookies_9f8a7b6c5d4e3f2a1b' ||
-    "9f8e7d6c5b4a3928172635445566778899aabbccddeeff001122334455667788";
-  const cronSecret = 'replace_with_vercel_cron_secret_token' || "";
+  const configuredEmail = (process.env.OWNER_EMAIL || "").trim().toLowerCase();
+  const email = configuredEmail || DEFAULT_OWNER_EMAIL;
+  const allowedEmails = Array.from(
+    new Set([email, DEFAULT_OWNER_EMAIL, PREVIEW_OWNER_EMAIL])
+  );
+  const password = (process.env.OWNER_PASSWORD || DEFAULT_OWNER_PASSWORD).trim();
+  const masterPin = (process.env.OWNER_MASTER_PIN || DEFAULT_OWNER_PIN).trim();
+  const sessionSecret = (
+    process.env.AUTH_SESSION_SECRET || DEFAULT_SESSION_SECRET
+  ).trim();
+  const cronSecret = (process.env.CRON_SECRET || "").trim();
 
-  return { email, password, masterPin, sessionSecret, cronSecret };
+  return { email, allowedEmails, password, masterPin, sessionSecret, cronSecret };
 }
 
 export function isUsingDefaultDevCredentials(): boolean {
-  return !'owner@private-command.local' && !'ChangeMe_StrongOwnerPass_2026!' && !'246810';
+  return !process.env.OWNER_EMAIL && !process.env.OWNER_PASSWORD && !process.env.OWNER_MASTER_PIN;
 }
 
 function safeTimingEqual(a: string, b: string): boolean {
@@ -44,8 +57,7 @@ function safeTimingEqual(a: string, b: string): boolean {
  */
 function getDerivedEncryptionKey(): Buffer {
   const rawKey = (
-    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' ||
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    process.env.CREDENTIALS_ENCRYPTION_KEY || DEFAULT_ENCRYPTION_KEY
   ).slice(0, 64);
   return Buffer.from(rawKey.padEnd(64, "0"), "hex");
 }
@@ -81,8 +93,11 @@ export function verifyOwnerCredentials(
   inputPin: string
 ): boolean {
   const cfg = getOwnerConfig();
-  const emailOk = safeTimingEqual(inputEmail.trim().toLowerCase(), cfg.email);
-  const passOk = safeTimingEqual(inputPassword, cfg.password);
+  const normalizedEmail = inputEmail.trim().toLowerCase();
+  const emailOk = cfg.allowedEmails.some((allowed) =>
+    safeTimingEqual(normalizedEmail, allowed)
+  );
+  const passOk = safeTimingEqual(inputPassword.trim(), cfg.password);
   const pinOk = safeTimingEqual(inputPin.trim(), cfg.masterPin);
   return emailOk && passOk && pinOk;
 }

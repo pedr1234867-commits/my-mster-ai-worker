@@ -261,17 +261,23 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   const sbConn = getDashboardReadSupabase();
   if (sbConn) {
     const { client: sb, hasServiceRole } = sbConn;
-    const [ctrlRes, posRes, histRes, sigRes, taskRes, logRes, mkRes] = await Promise.all([
-      sb.from("worker_control").select("*").eq("id", 1).single(),
-      sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
-      sb.from("trade_history").select("*").order("closed_at", { ascending: false }).limit(250),
-      sb.from("signals").select("*").order("created_at", { ascending: false }).limit(32),
-      sb.from("automation_tasks").select("*").order("created_at", { ascending: false }),
-      sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(50),
-      sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
+    const queryResult = await Promise.race([
+      Promise.all([
+        sb.from("worker_control").select("*").eq("id", 1).single(),
+        sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
+        sb.from("trade_history").select("*").order("closed_at", { ascending: false }).limit(250),
+        sb.from("signals").select("*").order("created_at", { ascending: false }).limit(32),
+        sb.from("automation_tasks").select("*").order("created_at", { ascending: false }),
+        sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(50),
+        sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
+      ]).catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4800)),
     ]);
 
-    if (!ctrlRes.error && ctrlRes.data) {
+    if (queryResult) {
+      const [ctrlRes, posRes, histRes, sigRes, taskRes, logRes, mkRes] = queryResult;
+
+      if (!ctrlRes.error && ctrlRes.data) {
       const normalizedControl = normalizeWorkerControl(ctrlRes.data as Record<string, unknown>);
       const normalizedOpenPositions = ((posRes.data || []) as Record<string, unknown>[]).map(
         normalizeOpenPosition
@@ -300,7 +306,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
           const newLessons = missingTrades.slice(0, 50).map((tr) => buildLessonFromClosedTrade(tr));
           const { data: insertedLessons } = await sb
             .from("mk_mentality_lessons")
-            .upsert(newLessons, { onConflict: "trade_id" })
+            .upsert(newLessons, { onConflict: "trade_id", ignoreDuplicates: true })
             .select("*");
           if (insertedLessons && insertedLessons.length > 0) {
             mkLessons = [
@@ -328,6 +334,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
         mkLessons,
         strategyLeaderboard: computeStrategyLeaderboard(normalizedHistory),
       };
+      }
     }
   }
 

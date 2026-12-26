@@ -45,6 +45,7 @@ import MkMentalityTab from "@/components/MkMentalityTab";
 import MkSecondBrainTab from "@/components/MkSecondBrainTab";
 import LiveMarketWatchStrip from "@/components/LiveMarketWatchStrip";
 import { fetchLiveCoreFromSupabaseClient } from "@/lib/supabaseClient";
+import { mergeLiveTelemetryPreservingSnapshot } from "@/lib/dataProtection";
 
 interface CommandCenterDashboardProps {
   onLockedOut: () => void;
@@ -98,16 +99,8 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
         onLockedOut();
         return;
       }
-      if (!apiRes.ok) return;
-      const data = (await apiRes.json()) as DashboardSnapshot;
-      if (liveSupabase) {
-        data.storageMode = "SUPABASE_CONNECTED";
-        data.control = liveSupabase.control;
-        data.openPositions = liveSupabase.openPositions;
-        data.tradeHistory = liveSupabase.tradeHistory;
-        data.mkLessons = liveSupabase.mkLessons;
-      }
-      setSnapshot(data);
+      const apiData = apiRes.ok ? ((await apiRes.json()) as DashboardSnapshot) : null;
+      setSnapshot((prev) => mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, prev));
     } catch {
       // Resilient background retry
     } finally {

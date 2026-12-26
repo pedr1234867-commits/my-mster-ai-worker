@@ -18,8 +18,24 @@ export const SUPABASE_PUBLIC_ANON_KEY = (
 
 let browserClient: SupabaseClient | null = null;
 
-export const noStoreFetch: typeof fetch = (input, init) =>
-  fetch(input, { ...init, cache: "no-store" });
+export const noStoreFetch: typeof fetch = (input, init) => {
+  const timeoutSignal =
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(4500)
+      : undefined;
+  let signal = init?.signal;
+  if (timeoutSignal) {
+    if (signal && typeof (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any === "function") {
+      signal = (AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }).any([
+        signal,
+        timeoutSignal,
+      ]);
+    } else if (!signal) {
+      signal = timeoutSignal;
+    }
+  }
+  return fetch(input, { ...init, cache: "no-store", ...(signal ? { signal } : {}) });
+};
 
 export function getBrowserSupabase(): SupabaseClient | null {
   if (!SUPABASE_PUBLIC_URL || !SUPABASE_PUBLIC_ANON_KEY || SUPABASE_PUBLIC_URL.includes("your-project-id")) {

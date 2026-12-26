@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Lock,
   ShieldCheck,
@@ -18,6 +19,7 @@ interface OwnerLockGateProps {
 }
 
 export default function OwnerLockGate({ showPreviewHint, onUnlocked }: OwnerLockGateProps) {
+  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [pin, setPin] = useState("");
@@ -26,7 +28,7 @@ export default function OwnerLockGate({ showPreviewHint, onUnlocked }: OwnerLock
   const [error, setError] = useState<string | null>(null);
 
   const fillPreviewDefaults = () => {
-    setEmail("owner@exness-ai.private");
+    setEmail("pedr1234867@gmail.com");
     setPassword("MasterWorker#2026");
     setPin("246810");
     setError(null);
@@ -34,6 +36,7 @@ export default function OwnerLockGate({ showPreviewHint, onUnlocked }: OwnerLock
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError(null);
 
@@ -41,19 +44,25 @@ export default function OwnerLockGate({ showPreviewHint, onUnlocked }: OwnerLock
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, pin }),
+        body: JSON.stringify({ email: email.trim(), password, pin: pin.trim() }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(12000),
       });
 
-      const data = (await res.json()) as { ok?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
       if (!res.ok || !data.ok) {
         setError(data.error || "Unauthorized access denied.");
-        setLoading(false);
         return;
       }
 
       onUnlocked();
+      router.refresh();
     } catch {
-      setError("Network error verifying Owner Vault signature.");
+      setError("Connection timeout or network error verifying Owner Vault signature. Please retry.");
+    } finally {
       setLoading(false);
     }
   }
@@ -125,7 +134,7 @@ export default function OwnerLockGate({ showPreviewHint, onUnlocked }: OwnerLock
                 autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@private-vault.local"
+                placeholder="pedr1234867@gmail.com"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#06090F] border border-slate-800 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-amber-400/70 transition"
               />
             </div>
