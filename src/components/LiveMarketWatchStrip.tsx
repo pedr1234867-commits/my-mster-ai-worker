@@ -549,11 +549,11 @@ function NeuralFlowPixelsCanvas({
 }
 
 export default function LiveMarketWatchStrip({
-  openPositions,
-  signals,
+  openPositions = [],
+  signals = [],
 }: {
-  openPositions: OpenPosition[];
-  signals: AISignal[];
+  openPositions?: OpenPosition[];
+  signals?: AISignal[];
 }) {
   const [selectedSymbol, setSelectedSymbol] = useState<WatchSymbol>("XAUUSD");
   const [tickCount, setTickCount] = useState(0);
@@ -561,16 +561,16 @@ export default function LiveMarketWatchStrip({
   // Anchor initial quotes with live Exness Demo positions & AI signals where available
   const anchoredPrices = useMemo(() => {
     const map: Partial<Record<WatchSymbol, number>> = {};
-    for (const pos of openPositions) {
-      const sym = pos.symbol.toUpperCase() as WatchSymbol;
-      if (WATCH_SPECS.some((s) => s.symbol === sym) && pos.current_price > 0) {
-        map[sym] = pos.current_price;
+    for (const pos of Array.isArray(openPositions) ? openPositions : []) {
+      const sym = pos?.symbol?.toUpperCase?.() as WatchSymbol | undefined;
+      if (sym && WATCH_SPECS.some((s) => s.symbol === sym) && Number(pos?.current_price) > 0) {
+        map[sym] = Number(pos.current_price);
       }
     }
-    for (const sig of signals) {
-      const sym = sig.symbol.toUpperCase() as WatchSymbol;
-      if (!map[sym] && WATCH_SPECS.some((s) => s.symbol === sym) && sig.entry_price > 0) {
-        map[sym] = sig.entry_price;
+    for (const sig of Array.isArray(signals) ? signals : []) {
+      const sym = sig?.symbol?.toUpperCase?.() as WatchSymbol | undefined;
+      if (sym && !map[sym] && WATCH_SPECS.some((s) => s.symbol === sym) && Number(sig?.entry_price) > 0) {
+        map[sym] = Number(sig.entry_price);
       }
     }
     return map;

@@ -56,6 +56,68 @@ export interface LiveCoreTelemetry {
   mkLessons: MkMentalityLesson[];
 }
 
+export function createDefaultControl(
+  partial?: Partial<WorkerControlState> | null
+): WorkerControlState {
+  return {
+    id: Number(partial?.id ?? 1),
+    ai_worker_running:
+      partial?.ai_worker_running === undefined || partial?.ai_worker_running === null
+        ? true
+        : Boolean(partial.ai_worker_running),
+    demo_mode_locked: true,
+    emergency_close_all: Boolean(partial?.emergency_close_all ?? false),
+    risk_per_trade_pct: Number(partial?.risk_per_trade_pct ?? 1.0),
+    max_daily_loss_pct: Number(partial?.max_daily_loss_pct ?? 5.0),
+    circuit_breaker_tripped: Boolean(partial?.circuit_breaker_tripped ?? false),
+    account_login: String(partial?.account_login || "Exness Demo #475060612"),
+    account_server: String(partial?.account_server || "Exness-MT5Trial15"),
+    trade_mode: "ACCOUNT_TRADE_MODE_DEMO",
+    balance: Number(partial?.balance ?? 0),
+    equity: Number(partial?.equity ?? 0),
+    day_start_equity: Number(partial?.day_start_equity ?? 0),
+    margin_free: Number(partial?.margin_free ?? 0),
+    todays_pnl_usd: Number(partial?.todays_pnl_usd ?? 0),
+    todays_pnl_pct: Number(partial?.todays_pnl_pct ?? 0),
+    win_rate_pct: Number(partial?.win_rate_pct ?? 0),
+    mt5_heartbeat_at: partial?.mt5_heartbeat_at ?? null,
+    ai_last_scan_at: partial?.ai_last_scan_at ?? null,
+    updated_at: String(partial?.updated_at || new Date().toISOString()),
+  };
+}
+
+export function createSafeInitialSnapshot(): DashboardSnapshot {
+  return {
+    storageMode: "SERVER_ENCRYPTED_MEMORY",
+    control: createDefaultControl(),
+    openPositions: [],
+    tradeHistory: [],
+    signals: [],
+    tasks: [],
+    logs: [],
+    mkLessons: [],
+    strategyLeaderboard: [],
+  };
+}
+
+function normalizeSnapshotShape(raw: DashboardSnapshot): DashboardSnapshot {
+  return {
+    storageMode: raw?.storageMode === "SUPABASE_CONNECTED"
+      ? "SUPABASE_CONNECTED"
+      : "SERVER_ENCRYPTED_MEMORY",
+    control: createDefaultControl(raw?.control),
+    openPositions: Array.isArray(raw?.openPositions) ? raw.openPositions : [],
+    tradeHistory: Array.isArray(raw?.tradeHistory) ? raw.tradeHistory : [],
+    signals: Array.isArray(raw?.signals) ? raw.signals : [],
+    tasks: Array.isArray(raw?.tasks) ? raw.tasks : [],
+    logs: Array.isArray(raw?.logs) ? raw.logs : [],
+    mkLessons: Array.isArray(raw?.mkLessons) ? raw.mkLessons : [],
+    strategyLeaderboard: Array.isArray(raw?.strategyLeaderboard)
+      ? raw.strategyLeaderboard
+      : [],
+  };
+}
+
 /**
  * Non-destructive telemetry merge:
  * - Real Supabase live Exness MT5 state (`balance`, `equity`, `openPositions`,
@@ -63,45 +125,50 @@ export interface LiveCoreTelemetry {
  *   stale or empty fallback snapshots.
  * - Never auto-pauses or flips `ai_worker_running` to `false` due to transient
  *   API/Supabase timeouts, heartbeat latency, or page reload fallbacks.
+ * - Always yields a fully populated, crash-safe snapshot when `liveSupabase`
+ *   or `apiSnapshot` is partial or delayed.
  */
 export function mergeLiveTelemetryPreservingSnapshot(
   apiSnapshot: DashboardSnapshot | null,
   liveSupabase: LiveCoreTelemetry | null,
   previousSnapshot: DashboardSnapshot | null
 ): DashboardSnapshot | null {
-  const prevConnected = previousSnapshot?.storageMode === "SUPABASE_CONNECTED";
-  const apiIsFallback = apiSnapshot?.storageMode !== "SUPABASE_CONNECTED";
+  const safeApi =
+    apiSnapshot && typeof apiSnapshot === "object" && "control" in apiSnapshot
+      ? normalizeSnapshotShape(apiSnapshot)
+      : null;
+  const safePrev =
+    previousSnapshot && typeof previousSnapshot === "object"
+      ? normalizeSnapshotShape(previousSnapshot)
+      : null;
 
-  const base =
-    prevConnected && (!apiSnapshot || apiIsFallback)
-      ? previousSnapshot
-      : apiSnapshot ?? previousSnapshot;
+  const prevConnected = safePrev?.storageMode === "SUPABASE_CONNECTED";
+  const apiIsFallback = safeApi?.storageMode !== "SUPABASE_CONNECTED";
 
-  if (!base) {
+  const baseRaw =
+    prevConnected && (!safeApi || apiIsFallback)
+      ? safePrev
+      : safeApi ?? safePrev ?? (liveSupabase ? createSafeInitialSnapshot() : null);
+
+  if (!baseRaw) {
     return null;
   }
 
+  const base = normalizeSnapshotShape(baseRaw);
+
   if (!liveSupabase) {
-    if (prevConnected && previousSnapshot) {
+    if (prevConnected && safePrev) {
       return {
         ...base,
         storageMode: "SUPABASE_CONNECTED",
-        control: previousSnapshot.control,
-        openPositions: previousSnapshot.openPositions,
-        tradeHistory: previousSnapshot.tradeHistory,
-        mkLessons: previousSnapshot.mkLessons,
+        control: safePrev.control,
+        openPositions: safePrev.openPositions,
+        tradeHistory: safePrev.tradeHistory,
+        mkLessons: safePrev.mkLessons,
         signals:
-          apiSnapshot && apiSnapshot.signals.length > 0
-            ? apiSnapshot.signals
-            : previousSnapshot.signals,
-        tasks:
-          apiSnapshot && apiSnapshot.tasks.length > 0
-            ? apiSnapshot.tasks
-            : previousSnapshot.tasks,
-        logs:
-          apiSnapshot && apiSnapshot.logs.length > 0
-            ? apiSnapshot.logs
-            : previousSnapshot.logs,
+          safeApi && safeApi.signals.length > 0 ? safeApi.signals : safePrev.signals,
+        tasks: safeApi && safeApi.tasks.length > 0 ? safeApi.tasks : safePrev.tasks,
+        logs: safeApi && safeApi.logs.length > 0 ? safeApi.logs : safePrev.logs,
       };
     }
     return base;
@@ -110,11 +177,12 @@ export function mergeLiveTelemetryPreservingSnapshot(
   return {
     ...base,
     storageMode: "SUPABASE_CONNECTED",
-    control: {
+    control: createDefaultControl({
+      ...base.control,
       ...liveSupabase.control,
-      balance: Number(liveSupabase.control.balance ?? base.control.balance ?? 0),
-      equity: Number(liveSupabase.control.equity ?? base.control.equity ?? 0),
-    },
+      balance: Number(liveSupabase.control?.balance ?? base.control.balance ?? 0),
+      equity: Number(liveSupabase.control?.equity ?? base.control.equity ?? 0),
+    }),
     openPositions: Array.isArray(liveSupabase.openPositions)
       ? liveSupabase.openPositions
       : base.openPositions,

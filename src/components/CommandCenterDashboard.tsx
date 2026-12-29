@@ -46,6 +46,8 @@ import MkSecondBrainTab from "@/components/MkSecondBrainTab";
 import LiveMarketWatchStrip from "@/components/LiveMarketWatchStrip";
 import { fetchLiveCoreFromSupabaseClient } from "@/lib/supabaseClient";
 import {
+  createDefaultControl,
+  createSafeInitialSnapshot,
   isWorkerHeartbeatWithinGrace,
   mergeLiveTelemetryPreservingSnapshot,
   WORKER_HEARTBEAT_GRACE_SECONDS,
@@ -107,10 +109,18 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
         return;
       }
       const apiData =
-        apiRes && apiRes.ok ? ((await apiRes.json()) as DashboardSnapshot) : null;
-      setSnapshot((prev) => mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, prev));
+        apiRes && apiRes.ok
+          ? ((await apiRes.json().catch(() => null)) as DashboardSnapshot | null)
+          : null;
+      setSnapshot(
+        (prev) =>
+          mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, prev) ??
+          prev ??
+          createSafeInitialSnapshot()
+      );
     } catch {
-      // Resilient background retry — never auto-pause worker on transient network errors
+      // Resilient background retry — never auto-pause worker or freeze on loading screen
+      setSnapshot((prev) => prev ?? createSafeInitialSnapshot());
     } finally {
       setLoading(false);
     }
@@ -121,7 +131,15 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
     fetchSnapshot();
     const livePoll = setInterval(fetchSnapshot, 2500);
     const minuteBrain = setInterval(async () => {
-      await fetch("/api/worker/analyze", { method: "POST" });
+      try {
+        await fetch("/api/worker/analyze", {
+          method: "POST",
+          cache: "no-store",
+          signal: AbortSignal.timeout(12_000),
+        });
+      } catch {
+        // Non-blocking background market scan retry
+      }
       fetchSnapshot();
     }, 60_000);
 
@@ -186,14 +204,18 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "EMERGENCY_CLOSE_ALL" }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
       });
-      const data = (await res.json()) as { closedCount?: number };
+      const data = (await res.json().catch(() => ({}))) as { closedCount?: number };
       setConfirmEmergency(false);
       await fetchSnapshot();
       showNotice(
         "crit",
-        `EMERGENCY KILL EXECUTED: Closed ${data.closedCount ?? 0} Exness Demo trade(s) & halted AI Worker.`
+        `EMERGENCY KILL EXECUTED: Closed ${data?.closedCount ?? 0} Exness Demo trade(s) & halted AI Worker.`
       );
+    } catch {
+      showNotice("warn", "Emergency close request timed out — please retry.");
     } finally {
       setClosingAll(false);
     }
@@ -203,15 +225,34 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
     if (scanning) return;
     setScanning(true);
     try {
-      const res = await fetch("/api/worker/analyze", { method: "POST" });
-      const data = (await res.json()) as { actionableCount?: number };
+      const res = await fetch("/api/worker/analyze", {
+        method: "POST",
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        actionableCount?: number;
+        error?: string;
+      };
       await fetchSnapshot();
-      showNotice(
-        "ok",
-        `AI Market Brain analyzed XAUUSD, EURUSD, GBPUSD, BTCUSD (15m & 1h): ${
-          data.actionableCount ?? 0
-        } high-confidence 1:2 RR setup(s) saved.`
-      );
+      if (res.ok && data.ok !== false) {
+        showNotice(
+          "ok",
+          `AI Market Brain analyzed XAUUSD, EURUSD, GBPUSD, BTCUSD (15m & 1h): ${
+            data.actionableCount ?? 0
+          } high-confidence 1:2 RR setup(s) saved.`
+        );
+      } else {
+        showNotice(
+          "warn",
+          data.error
+            ? `AI scan fallback used: ${data.error}`
+            : "AI scan temporarily delayed — existing live telemetry preserved."
+        );
+      }
+    } catch {
+      showNotice("warn", "AI Market Brain scan timed out — retrying automatically.");
     } finally {
       setScanning(false);
     }
@@ -280,7 +321,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
     onLockedOut();
   }
 
-  if (loading || !snapshot) {
+  if (loading && !snapshot) {
     return (
       <div className="min-h-screen bg-[#05070B] flex flex-col items-center justify-center gap-3 text-slate-300">
         <RefreshCw className="w-7 h-7 text-amber-400 animate-spin" />
@@ -289,17 +330,22 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
     );
   }
 
-  const {
-    control,
-    openPositions = [],
-    tradeHistory = [],
-    mkLessons = [],
-    signals = [],
-    tasks = [],
-    logs = [],
-    storageMode,
-    strategyLeaderboard = [],
-  } = snapshot;
+  const safeSnapshot = snapshot ?? createSafeInitialSnapshot();
+  const control = createDefaultControl(safeSnapshot?.control);
+  const openPositions = Array.isArray(safeSnapshot?.openPositions)
+    ? safeSnapshot.openPositions
+    : [];
+  const tradeHistory = Array.isArray(safeSnapshot?.tradeHistory)
+    ? safeSnapshot.tradeHistory
+    : [];
+  const mkLessons = Array.isArray(safeSnapshot?.mkLessons) ? safeSnapshot.mkLessons : [];
+  const signals = Array.isArray(safeSnapshot?.signals) ? safeSnapshot.signals : [];
+  const tasks = Array.isArray(safeSnapshot?.tasks) ? safeSnapshot.tasks : [];
+  const logs = Array.isArray(safeSnapshot?.logs) ? safeSnapshot.logs : [];
+  const storageMode = safeSnapshot?.storageMode ?? "SERVER_ENCRYPTED_MEMORY";
+  const strategyLeaderboard = Array.isArray(safeSnapshot?.strategyLeaderboard)
+    ? safeSnapshot.strategyLeaderboard
+    : [];
   const safeBalance = Number(control?.balance ?? 0);
   const safeEquity = Number(control?.equity ?? 0);
   const safeMarginFree = Number(control?.margin_free ?? 0);
@@ -1283,19 +1329,21 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
 }
 
 function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boolean }) {
-  const isBuy = sig.direction === "BUY";
-  const actionable = sig.confidence_score >= 78 && (sig.confluence_count ?? 5) >= 5;
+  const isBuy = sig?.direction === "BUY";
+  const confidence = Number(sig?.confidence_score ?? 0);
+  const confluenceCount = sig?.confluence_count ?? 5;
+  const actionable = confidence >= 78 && confluenceCount >= 5;
 
   return (
     <div className="bg-[#060911] border border-slate-800/95 hover:border-slate-700 transition rounded-xl p-4 flex flex-col justify-between gap-3 shadow-lg shadow-black/40">
       <div>
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-sm text-white">{sig.symbol}</span>
+            <span className="font-bold text-sm text-white">{sig?.symbol || "PAIR"}</span>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-slate-800 text-slate-300">
-              {sig.timeframe}
+              {sig?.timeframe || "15m"}
             </span>
-            {typeof sig.confluence_count === "number" && (
+            {typeof sig?.confluence_count === "number" && (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-400/15 text-amber-300">
                 {sig.confluence_count}/8
               </span>
@@ -1308,76 +1356,76 @@ function SignalCard({ sig, detailed = false }: { sig: AISignal; detailed?: boole
                 : "bg-rose-500/15 text-rose-300 border border-rose-500/30"
             }`}
           >
-            {sig.direction}
+            {sig?.direction || "NEUTRAL"}
           </span>
         </div>
 
         {/* Winning Strategy Badge */}
         <div className="mt-2.5 px-2.5 py-1 rounded-lg bg-amber-400/10 border border-amber-400/25 text-[11px] font-semibold text-amber-200 truncate">
-          ★ {sig.strategy_used || "Multi-Timeframe Confluence (H1 + M15)"}
+          ★ {sig?.strategy_used || "Multi-Timeframe Confluence (H1 + M15)"}
         </div>
 
         <div className="mt-2.5 grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
           <div className="bg-slate-900/80 p-2 rounded-lg">
             <span className="block text-[10px] text-slate-400">ENTRY</span>
-            <span className="font-semibold text-white">{sig.entry_price}</span>
+            <span className="font-semibold text-white">{sig?.entry_price ?? "—"}</span>
           </div>
           <div className="bg-slate-900/80 p-2 rounded-lg">
             <span className="block text-[10px] text-rose-400">SL (1.5 ATR)</span>
-            <span className="font-semibold text-rose-300">{sig.stop_loss}</span>
+            <span className="font-semibold text-rose-300">{sig?.stop_loss ?? "—"}</span>
           </div>
           <div className="bg-slate-900/80 p-2 rounded-lg">
             <span className="block text-[10px] text-emerald-400">TP (1:2 RR)</span>
-            <span className="font-semibold text-emerald-300">{sig.take_profit}</span>
+            <span className="font-semibold text-emerald-300">{sig?.take_profit ?? "—"}</span>
           </div>
         </div>
 
         {detailed && (
           <div className="mt-3 space-y-1.5 text-[11px] text-slate-400">
             <div className="font-mono flex flex-wrap justify-between gap-1 text-slate-300">
-              <span>RSI(14): {sig.rsi_14}</span>
-              <span>ATR(14): {sig.atr_value}</span>
+              <span>RSI(14): {sig?.rsi_14 ?? "—"}</span>
+              <span>ATR(14): {sig?.atr_value ?? "—"}</span>
             </div>
             <div className="font-mono text-[10px] text-slate-500">
-              EMA20 {sig.ema_20} · EMA50 {sig.ema_50} · EMA200 {sig.ema_200}
+              EMA20 {sig?.ema_20 ?? "—"} · EMA50 {sig?.ema_50 ?? "—"} · EMA200 {sig?.ema_200 ?? "—"}
             </div>
-            {sig.strategy_breakdown && (
+            {Array.isArray(sig?.strategy_breakdown) && (
               <div className="grid grid-cols-2 gap-1 pt-1">
-                {sig.strategy_breakdown.map((v) => (
+                {sig.strategy_breakdown.map((v, idx) => (
                   <div
-                    key={v.shortCode}
+                    key={v?.shortCode || idx}
                     className={`px-2 py-1 rounded text-[10px] font-mono border ${
-                      v.triggered && v.direction === sig.direction
+                      v?.triggered && v?.direction === sig?.direction
                         ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
                         : "bg-slate-900 border-slate-800 text-slate-500"
                     }`}
                   >
-                    {v.shortCode}: {v.direction} ({v.score}%)
+                    {v?.shortCode || "STRAT"}: {v?.direction || "NEUTRAL"} ({v?.score ?? 0}%)
                   </div>
                 ))}
               </div>
             )}
-            <p className="text-slate-300 leading-relaxed pt-1">{sig.rationale}</p>
+            <p className="text-slate-300 leading-relaxed pt-1">{sig?.rationale || ""}</p>
           </div>
         )}
       </div>
 
       <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs">
         <span className="font-mono font-semibold text-amber-300">
-          Conf: {sig.confidence_score}%
+          Conf: {confidence}%
         </span>
         <span
           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
-            actionable && sig.status === "PENDING"
+            actionable && sig?.status === "PENDING"
               ? "bg-emerald-500/15 text-emerald-300"
-              : sig.status === "EXECUTED"
+              : sig?.status === "EXECUTED"
               ? "bg-amber-400/20 text-amber-300"
-              : sig.status === "FILTERED"
+              : sig?.status === "FILTERED"
               ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
               : "bg-slate-800 text-slate-400"
           }`}
         >
-          {sig.status === "FILTERED" ? "MK BLOCKED" : sig.status}
+          {sig?.status === "FILTERED" ? "MK BLOCKED" : sig?.status || "PENDING"}
         </span>
       </div>
     </div>
