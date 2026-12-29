@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { OWNER_COOKIE_NAME, verifySessionTokenValue } from "@/lib/security";
+import { WORKER_HEARTBEAT_GRACE_MS } from "@/lib/dataProtection";
 import { getServerSupabase } from "@/lib/store";
 import { resolveBuilderSecret } from "@/lib/websiteBuilder";
 
@@ -131,7 +132,7 @@ function buildMetrics(ctx: Awaited<ReturnType<typeof loadLiveContext>>) {
   const heartbeatAt = typeof worker.mt5_heartbeat_at === "string" ? worker.mt5_heartbeat_at : (ctx.account?.captured_at as string | undefined) || null;
   const accountCapturedAt = heartbeatAt ? Date.parse(heartbeatAt) : 0;
   const heartbeatAgeMinutes = accountCapturedAt > 0 ? Math.max(0, Math.round((now.getTime() - accountCapturedAt) / 60_000)) : null;
-  const accountFresh = accountCapturedAt > 0 && now.getTime() - accountCapturedAt <= 5 * 60_000;
+  const accountFresh = accountCapturedAt > 0 && now.getTime() - accountCapturedAt <= WORKER_HEARTBEAT_GRACE_MS;
   const scanAt = typeof worker.ai_last_scan_at === "string" ? worker.ai_last_scan_at : null;
   const scanAgeMinutes = scanAt ? Math.max(0, Math.floor((now.getTime() - Date.parse(scanAt)) / 60_000)) : null;
   const openFloatingPnl = sum(ctx.openTrades);

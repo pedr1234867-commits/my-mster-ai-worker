@@ -45,7 +45,11 @@ import MkMentalityTab from "@/components/MkMentalityTab";
 import MkSecondBrainTab from "@/components/MkSecondBrainTab";
 import LiveMarketWatchStrip from "@/components/LiveMarketWatchStrip";
 import { fetchLiveCoreFromSupabaseClient } from "@/lib/supabaseClient";
-import { mergeLiveTelemetryPreservingSnapshot } from "@/lib/dataProtection";
+import {
+  isWorkerHeartbeatWithinGrace,
+  mergeLiveTelemetryPreservingSnapshot,
+  WORKER_HEARTBEAT_GRACE_SECONDS,
+} from "@/lib/dataProtection";
 
 interface CommandCenterDashboardProps {
   onLockedOut: () => void;
@@ -92,17 +96,21 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
   const fetchSnapshot = useCallback(async () => {
     try {
       const [apiRes, liveSupabase] = await Promise.all([
-        fetch("/api/dashboard", { cache: "no-store" }),
+        fetch("/api/dashboard", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null),
         fetchLiveCoreFromSupabaseClient().catch(() => null),
       ]);
-      if (apiRes.status === 401) {
+      if (apiRes && apiRes.status === 401) {
         onLockedOut();
         return;
       }
-      const apiData = apiRes.ok ? ((await apiRes.json()) as DashboardSnapshot) : null;
+      const apiData =
+        apiRes && apiRes.ok ? ((await apiRes.json()) as DashboardSnapshot) : null;
       setSnapshot((prev) => mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, prev));
     } catch {
-      // Resilient background retry
+      // Resilient background retry — never auto-pause worker on transient network errors
     } finally {
       setLoading(false);
     }
@@ -132,16 +140,39 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "TOGGLE_WORKER", running: nextState }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as {
+          control?: DashboardSnapshot["control"];
+        };
+        if (data.control) {
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  control: {
+                    ...prev.control,
+                    ...data.control,
+                    ai_worker_running: Boolean(data.control?.ai_worker_running ?? nextState),
+                  },
+                }
+              : prev
+          );
+        }
         await fetchSnapshot();
         showNotice(
           nextState ? "ok" : "warn",
           nextState
             ? "24/7 AI Worker STARTED — Scanning 15m/1h & syncing Exness Demo."
-            : "24/7 AI Worker STOPPED — New entries paused."
+            : "24/7 AI Worker STOPPED — New entries paused manually by Owner."
         );
+      } else {
+        showNotice("warn", "Control request delayed — existing Worker state preserved.");
       }
+    } catch {
+      showNotice("warn", "Network delay toggling Worker — existing Worker state preserved.");
     } finally {
       setTogglingWorker(false);
     }
@@ -287,6 +318,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
   const activeMkRulesCount = (mkLessons || []).filter(
     (l) => l.result === "LOSS" && l.is_active_rule
   ).length;
+  const heartbeatWithinGrace = isWorkerHeartbeatWithinGrace(control?.mt5_heartbeat_at);
 
   return (
     <div className="min-h-screen bg-[#04060B] text-slate-100 pb-20">
@@ -317,7 +349,7 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 ml-auto">
+          <div className="flex items-center gap-2 sm:gap-2.5 ml-auto flex-wrap">
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
                 control.ai_worker_running
@@ -331,6 +363,19 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
                 }`}
               />
               {control.ai_worker_running ? "24/7 WORKER ACTIVE" : "WORKER PAUSED"}
+            </span>
+
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border ${
+                heartbeatWithinGrace
+                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                  : "bg-amber-500/10 text-amber-300 border-amber-500/30"
+              }`}
+              title={`MT5 Heartbeat Grace Window: ${WORKER_HEARTBEAT_GRACE_SECONDS}s (5 minutes)`}
+            >
+              {heartbeatWithinGrace
+                ? `MT5 SYNC LIVE (${WORKER_HEARTBEAT_GRACE_SECONDS}s Grace)`
+                : "MT5 HEARTBEAT DELAYED"}
             </span>
 
             <button

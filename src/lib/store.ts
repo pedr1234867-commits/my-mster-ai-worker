@@ -108,7 +108,7 @@ function createInitialMemoryVault(): MemoryVault {
   return {
     control: {
       id: 1,
-      ai_worker_running: false,
+      ai_worker_running: true,
       demo_mode_locked: true,
       emergency_close_all: false,
       risk_per_trade_pct: 1.0,
@@ -271,7 +271,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
         sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(50),
         sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
       ]).catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4800)),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 6800)),
     ]);
 
     if (queryResult) {
@@ -441,14 +441,17 @@ export async function setWorkerRunningState(running: boolean): Promise<WorkerCon
   const nowIso = new Date().toISOString();
   const sb = getServerSupabase();
 
-  await appendWorkerLog(
-    "AI_BRAIN",
-    running ? "INFO" : "WARN",
-    running
-      ? "Owner activated 24/7 AI Market Brain & Exness Demo Executor."
-      : "Owner paused 24/7 AI Worker. Existing SL/TP protection remains active.",
-    { ai_worker_running: running }
-  );
+  Promise.race([
+    appendWorkerLog(
+      "AI_BRAIN",
+      running ? "INFO" : "WARN",
+      running
+        ? "Owner manually activated 24/7 AI Market Brain & Exness Demo Executor."
+        : "Owner manually paused 24/7 AI Worker. Existing SL/TP protection remains active.",
+      { ai_worker_running: running, manualOwnerAction: true }
+    ),
+    new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+  ]).catch(() => undefined);
 
   if (sb) {
     const { data } = await sb
@@ -457,7 +460,7 @@ export async function setWorkerRunningState(running: boolean): Promise<WorkerCon
       .eq("id", 1)
       .select("*")
       .single();
-    if (data) return data as WorkerControlState;
+    if (data) return normalizeWorkerControl(data as Record<string, unknown>);
   }
 
   const vault = getVault();

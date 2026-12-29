@@ -91,6 +91,7 @@ T = TypeVar("T")
 MAGIC_NUMBER = 202605
 SYNC_INTERVAL_SECONDS = 2.0
 LOCAL_SCAN_INTERVAL_SECONDS = 60.0
+HEARTBEAT_GRACE_SECONDS = 300.0  # 5-minute (300s) grace window for network/Supabase delays
 RISK_PER_TRADE_DEFAULT = 1.0     # 1% risk per trade
 MAX_DAILY_LOSS_DEFAULT = 5.0     # 5% daily max drawdown circuit breaker
 MIN_SIGNAL_CONFIDENCE = 78       # Minimum AI confidence score to execute
@@ -278,6 +279,8 @@ class ExnessMT5Worker:
         self.day_start_equity: float = 0.0
         self.last_history_sync: float = 0.0
         self.last_local_strategy_scan: float = 0.0
+        self.last_known_ai_running: bool = True
+        self.last_successful_heartbeat_ts: float = time.time()
         self._mt5_initialized: bool = False
         self._consecutive_mt5_failures: int = 0
 
@@ -1249,7 +1252,11 @@ class ExnessMT5Worker:
         )
         ctrl = (ctrl_resp.data if ctrl_resp else None) or {}
 
-        ai_running = bool(ctrl.get("ai_worker_running", True))
+        # Preserve last known ACTIVE/PAUSED state on transient network/Supabase timeouts;
+        # never auto-pause ai_worker_running due to heartbeat latency or connection hiccups.
+        if ctrl_resp is not None and ctrl_resp.data is not None and "ai_worker_running" in ctrl:
+            self.last_known_ai_running = bool(ctrl.get("ai_worker_running", True))
+        ai_running = self.last_known_ai_running
         emergency_close = bool(ctrl.get("emergency_close_all", False))
         risk_pct = float(ctrl.get("risk_per_trade_pct", RISK_PER_TRADE_DEFAULT))
         max_daily_loss_pct = float(ctrl.get("max_daily_loss_pct", MAX_DAILY_LOSS_DEFAULT))
@@ -1263,6 +1270,7 @@ class ExnessMT5Worker:
                 ).eq("id", 1).execute(),
                 retries=2,
             )
+            self.last_known_ai_running = False
             ai_running = False
 
         breaker_tripped, pnl_usd, pnl_pct = self.check_daily_circuit_breaker(
@@ -1397,8 +1405,8 @@ class ExnessMT5Worker:
                 logger.warning(f"Closed history sync failed (retrying next cycle): {hist_exc}")
             self.last_history_sync = time.time()
 
-        # Update Account Telemetry Heartbeat
-        self._safe_sb(
+        # Update Account Telemetry Heartbeat (never overwrites ai_worker_running; 300s grace window)
+        hb_resp = self._safe_sb(
             "worker_control.heartbeat",
             lambda: self.sb.table("worker_control").update(
                 {
@@ -1418,8 +1426,19 @@ class ExnessMT5Worker:
                     "updated_at": now_iso,
                 }
             ).eq("id", 1).execute(),
+            default=None,
             retries=1,
         )
+        if hb_resp is not None:
+            self.last_successful_heartbeat_ts = time.time()
+        else:
+            grace_remaining = max(
+                0.0, HEARTBEAT_GRACE_SECONDS - (time.time() - self.last_successful_heartbeat_ts)
+            )
+            logger.warning(
+                f"Heartbeat update delayed (within {HEARTBEAT_GRACE_SECONDS:.0f}s grace window; "
+                f"{grace_remaining:.0f}s remaining) — worker remains {'ACTIVE' if ai_running else 'PAUSED'}."
+            )
 
         # Run 60s Native MT5 8-Strategy Confluence Scan + Execute Pending Signals
         if ai_running and not breaker_tripped:

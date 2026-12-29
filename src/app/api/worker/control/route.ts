@@ -2,13 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { OWNER_COOKIE_NAME, verifySessionTokenValue } from "@/lib/security";
 import { setWorkerRunningState, triggerEmergencyCloseAll } from "@/lib/store";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export async function POST(req: NextRequest) {
   const token = req.cookies.get(OWNER_COOKIE_NAME)?.value;
   if (!verifySessionTokenValue(token)) {
     return NextResponse.json({ error: "OWNER_LOCKED" }, { status: 401 });
   }
 
-  const body = (await req.json()) as {
+  const body = (await req.json().catch(() => ({}))) as {
     action?: "TOGGLE_WORKER" | "EMERGENCY_CLOSE_ALL";
     running?: boolean;
   };

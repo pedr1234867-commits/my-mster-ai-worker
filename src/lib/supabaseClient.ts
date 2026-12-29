@@ -21,7 +21,7 @@ let browserClient: SupabaseClient | null = null;
 export const noStoreFetch: typeof fetch = (input, init) => {
   const timeoutSignal =
     typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(4500)
+      ? AbortSignal.timeout(6500)
       : undefined;
   let signal = init?.signal;
   if (timeoutSignal) {
@@ -53,7 +53,10 @@ export function getBrowserSupabase(): SupabaseClient | null {
 export function normalizeWorkerControl(raw: Record<string, unknown>): WorkerControlState {
   return {
     id: Number(raw.id ?? 1),
-    ai_worker_running: Boolean(raw.ai_worker_running),
+    ai_worker_running:
+      raw.ai_worker_running === undefined || raw.ai_worker_running === null
+        ? true
+        : Boolean(raw.ai_worker_running),
     demo_mode_locked: true,
     emergency_close_all: Boolean(raw.emergency_close_all),
     risk_per_trade_pct: Number(raw.risk_per_trade_pct ?? 1.0),
@@ -142,19 +145,23 @@ export async function fetchLiveCoreFromSupabaseClient(): Promise<{
   const sb = getBrowserSupabase();
   if (!sb) return null;
 
-  const [ctrlRes, posRes, histRes, mkRes] = await Promise.all([
-    sb.from("worker_control").select("*").eq("id", 1).single(),
-    sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
-    sb.from("trade_history").select("*").order("closed_at", { ascending: false }).limit(250),
-    sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
-  ]);
+  try {
+    const [ctrlRes, posRes, histRes, mkRes] = await Promise.all([
+      sb.from("worker_control").select("*").eq("id", 1).single(),
+      sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
+      sb.from("trade_history").select("*").order("closed_at", { ascending: false }).limit(250),
+      sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
+    ]);
 
-  if (ctrlRes.error || !ctrlRes.data) return null;
+    if (ctrlRes.error || !ctrlRes.data) return null;
 
-  return {
-    control: normalizeWorkerControl(ctrlRes.data as Record<string, unknown>),
-    openPositions: ((posRes.data || []) as Record<string, unknown>[]).map(normalizeOpenPosition),
-    tradeHistory: ((histRes.data || []) as Record<string, unknown>[]).map(normalizeClosedTrade),
-    mkLessons: ((mkRes.data || []) as Record<string, unknown>[]).map(normalizeMkLesson),
-  };
+    return {
+      control: normalizeWorkerControl(ctrlRes.data as Record<string, unknown>),
+      openPositions: ((posRes.data || []) as Record<string, unknown>[]).map(normalizeOpenPosition),
+      tradeHistory: ((histRes.data || []) as Record<string, unknown>[]).map(normalizeClosedTrade),
+      mkLessons: ((mkRes.data || []) as Record<string, unknown>[]).map(normalizeMkLesson),
+    };
+  } catch {
+    return null;
+  }
 }
