@@ -289,7 +289,7 @@ class ExnessMT5Worker:
         if ClientOptions is not None:
             try:
                 opts = ClientOptions(postgrest_client_timeout=NETWORK_TIMEOUT_SECONDS)
-                client = create_client(supabase_url, supabase_key, options=opts)
+                client = create_client(supabase_url, supabase_key)
             except TypeError:
                 client = create_client(supabase_url, supabase_key)
         else:
