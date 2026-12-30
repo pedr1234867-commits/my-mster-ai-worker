@@ -96,6 +96,48 @@ BASE_SYMBOLS = ["XAUUSD", "EURUSD", "GBPUSD", "BTCUSD"]
 EXNESS_SUFFIX_CANDIDATES = ["", "m", "c", ".a", "pro", "_i"]
 DEFAULT_HISTORY_SYNC_START_ISO = "2026-12-25T00:00:00+00:00"
 
+# Must match public.worker_logs CHECK constraints in Supabase
+ALLOWED_WORKER_LOG_SOURCES = frozenset({
+    "AI_BRAIN",
+    "MT5_EXECUTOR",
+    "SECURITY",
+    "TASK_WORKER",
+    "EMERGENCY",
+    "WEB_BUILDER",
+    "LINK_INSPECTOR",
+    "MK_MENTALITY",
+    "MASTER_AGENT",
+})
+ALLOWED_WORKER_LOG_LEVELS = frozenset({"INFO", "SIGNAL", "WARN", "CRITICAL"})
+
+
+def normalize_worker_log_entry(
+    level: str,
+    message: str,
+    metadata: Optional[Dict[str, Any]] = None,
+    source: str = "MT5_EXECUTOR",
+) -> Dict[str, Any]:
+    raw_source = str(source or "MT5_EXECUTOR").strip().upper()
+    raw_level = str(level or "INFO").strip().upper()
+    meta: Dict[str, Any] = dict(metadata or {})
+
+    if raw_source in ALLOWED_WORKER_LOG_SOURCES:
+        db_source = raw_source
+    else:
+        db_source = "MT5_EXECUTOR"
+        meta.setdefault("subsystem", raw_source)
+
+    db_level = raw_level if raw_level in ALLOWED_WORKER_LOG_LEVELS else "INFO"
+    if raw_level not in ALLOWED_WORKER_LOG_LEVELS:
+        meta.setdefault("raw_level", raw_level)
+
+    return {
+        "source": db_source,
+        "level": db_level,
+        "message": str(message or ""),
+        "metadata": meta,
+    }
+
 
 def get_history_sync_floor_utc() -> datetime:
     raw = (os.getenv("HISTORY_SYNC_START_ISO") or DEFAULT_HISTORY_SYNC_START_ISO).strip()
@@ -411,20 +453,14 @@ class ExnessMT5Worker:
         metadata: Optional[Dict[str, Any]] = None,
         source: str = "MT5_EXECUTOR",
     ) -> None:
-        logger.info(f"[{source}:{level}] {message}")
+        entry = normalize_worker_log_entry(level=level, message=message, metadata=metadata, source=source)
+        logger.info(f"[{entry['source']}:{entry['level']}] {entry['message']}")
         try:
             sys.stdout.flush()
         except Exception:
             pass
         with self._state_lock:
-            self._pending_log_queue.append(
-                {
-                    "source": source,
-                    "level": level,
-                    "message": message,
-                    "metadata": metadata or {},
-                }
-            )
+            self._pending_log_queue.append(entry)
             if len(self._pending_log_queue) > 200:
                 self._pending_log_queue = self._pending_log_queue[-200:]
         self._sync_event.set()
@@ -549,6 +585,7 @@ class ExnessMT5Worker:
                         f"PROFIT-LOCK 50% TRAILING SL #{ticket} ({pos.symbol}): "
                         f"Peak=${peak_profit:.2f} -> Locked=${locked_profit_usd:.2f} | SL moved {current_sl} -> {target_sl}",
                         {
+                            "subsystem": "PROFIT_LOCK",
                             "ticket": ticket,
                             "symbol": pos.symbol,
                             "peak_profit_usd": round(peak_profit, 2),
@@ -556,7 +593,7 @@ class ExnessMT5Worker:
                             "old_sl": current_sl,
                             "new_sl": target_sl,
                         },
-                        source="PROFIT_LOCK",
+                        source="MT5_EXECUTOR",
                     )
                 else:
                     ret = getattr(mod_res, "retcode", None)
@@ -2128,16 +2165,33 @@ class ExnessMT5Worker:
                         retries=2,
                     )
 
-                # 2. Drain queued logs (batched)
+                # 2. Drain queued logs (batched with constraint-safe normalization & per-row fallback)
                 with self._state_lock:
-                    logs_to_send = list(self._pending_log_queue)
+                    logs_to_send = [
+                        normalize_worker_log_entry(
+                            level=str(r.get("level", "INFO")),
+                            message=str(r.get("message", "")),
+                            metadata=r.get("metadata") if isinstance(r.get("metadata"), dict) else {},
+                            source=str(r.get("source", "MT5_EXECUTOR")),
+                        )
+                        for r in self._pending_log_queue
+                    ]
                     self._pending_log_queue.clear()
                 if logs_to_send:
-                    self._safe_sb(
+                    batch_res = self._safe_sb(
                         "worker_logs.insert_batch",
                         lambda batch=logs_to_send: self.sb.table("worker_logs").insert(batch).execute(),
+                        default=None,
                         retries=1,
                     )
+                    if batch_res is None and len(logs_to_send) > 1:
+                        for single_row in logs_to_send:
+                            self._safe_sb(
+                                "worker_logs.insert_single",
+                                lambda row=single_row: self.sb.table("worker_logs").insert([row]).execute(),
+                                default=None,
+                                retries=0,
+                            )
 
                 # 3. Drain pending signal inserts & status updates immediately
                 with self._state_lock:
