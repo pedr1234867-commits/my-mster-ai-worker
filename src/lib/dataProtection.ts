@@ -22,6 +22,10 @@ export const PROTECTED_SUPABASE_TABLES = [
   "mk_trading_journal",
   "open_positions",
   "worker_control",
+  "ai_memory_experiences",
+  "ai_memory_long_term",
+  "ai_memory_short_term",
+  "ai_memory_backups",
 ] as const;
 
 /**

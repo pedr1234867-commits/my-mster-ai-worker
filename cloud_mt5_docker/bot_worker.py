@@ -29,6 +29,7 @@ Core Guarantees:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
@@ -1901,6 +1902,191 @@ class ExnessMT5Worker:
                 )
         except Exception as journal_exc:
             logger.warning(f"Automatic Mk trading journal sync skipped (will retry): {journal_exc}")
+
+        self._sync_phase1_permanent_memory(batch)
+
+    def _sync_phase1_permanent_memory(self, batch: List[Dict[str, Any]]) -> None:
+        """
+        Phase 1 Permanent Memory Sync:
+        Idempotently records completed demo trade experiences, long-term lessons,
+        and persistent short-term working context without duplicating or fabricating data.
+        """
+        if not batch:
+            return
+        try:
+            existing_exp_resp = self._safe_sb(
+                "ai_memory_experiences.existing",
+                lambda: self.sb.table("ai_memory_experiences").select("trade_ticket").limit(500).execute(),
+                default=None,
+                retries=1,
+            )
+            existing_tickets = {
+                int(x["trade_ticket"]) for x in ((existing_exp_resp.data if existing_exp_resp else None) or [])
+            }
+            new_rows = [r for r in batch if int(r["ticket"]) not in existing_tickets]
+
+            if new_rows:
+                exp_rows: List[Dict[str, Any]] = []
+                lt_rows: List[Dict[str, Any]] = []
+                for row in new_rows:
+                    ticket = int(row["ticket"])
+                    symbol = str(row["symbol"])
+                    side = str(row["side"])
+                    strategy = str(row.get("strategy_used") or "Multi-Timeframe Confluence (H1 + M15 + M5)")
+                    timeframe = self.extract_timeframe_from_context(str(row.get("close_reason") or ""))
+                    try:
+                        ref_ts = str(row.get("opened_at") or row["closed_at"]).replace("Z", "+00:00")
+                        opened_hour = datetime.fromisoformat(ref_ts).hour
+                    except Exception:
+                        opened_hour = 12
+                    session_tag = self.classify_utc_session(opened_hour)
+                    lesson = self.build_mk_post_mortem(row)
+
+                    # Match original signal reasoning & indicator snapshot if recorded in signals
+                    sig_resp = self._safe_sb(
+                        "signals.match_experience",
+                        lambda t=ticket, sym=symbol, d=side: (
+                            self.sb.table("signals")
+                            .select("id,rationale,rsi_14,atr_value,ema_20,ema_50,ema_200,confidence_score,confluence_count")
+                            .eq("mt5_ticket", t)
+                            .limit(1)
+                            .execute()
+                        ),
+                        default=None,
+                        retries=1,
+                    )
+                    sig_row = (sig_resp.data[0] if (sig_resp and sig_resp.data) else None)
+                    original_reasoning = sig_row.get("rationale") if sig_row else None
+                    market_conditions: Dict[str, Any] = (
+                        {
+                            "observation_status": "SIGNAL_MATCHED",
+                            "signal_id": sig_row.get("id"),
+                            "rsi_14": sig_row.get("rsi_14"),
+                            "atr_value": sig_row.get("atr_value"),
+                            "ema_20": sig_row.get("ema_20"),
+                            "ema_50": sig_row.get("ema_50"),
+                            "ema_200": sig_row.get("ema_200"),
+                            "confidence_score": sig_row.get("confidence_score"),
+                            "confluence_count": sig_row.get("confluence_count"),
+                        }
+                        if sig_row
+                        else {
+                            "observation_status": "TRADE_AND_LESSON_ONLY",
+                            "missing_fields": ["linked_signal_indicators"],
+                        }
+                    )
+
+                    content_sha = hashlib.sha256(
+                        f"{ticket}|{symbol}|{side}|{row['entry_price']}|{row['close_price']}|{row['pnl_usd']}".encode("utf-8")
+                    ).hexdigest()
+
+                    exp_rows.append(
+                        {
+                            "trade_ticket": ticket,
+                            "position_id": int(row.get("position_id") or 0) or None,
+                            "symbol": symbol,
+                            "side": side,
+                            "timeframe": timeframe,
+                            "session_tag": session_tag,
+                            "strategy_name": strategy,
+                            "strategy_version": "v1-8strat-confluence",
+                            "entry_price": float(row["entry_price"]),
+                            "close_price": float(row["close_price"]),
+                            "stop_loss": row.get("stop_loss"),
+                            "take_profit": row.get("take_profit"),
+                            "volume": float(row["volume"]),
+                            "pnl_usd": float(row["pnl_usd"]),
+                            "pnl_pct": float(row.get("pnl_pct", 0.0)),
+                            "outcome": str(row["result"]),
+                            "original_reasoning": original_reasoning,
+                            "market_conditions": market_conditions,
+                            "observations": {
+                                "close_reason": row.get("close_reason"),
+                                "lesson_signature": lesson.get("mistake_signature"),
+                                "lesson_reason_why": lesson.get("reason_why"),
+                                "lesson_future_rule": lesson.get("future_rule"),
+                                "source_verified": True,
+                            },
+                            "recorded_by": "MEMORY_AI",
+                            "content_sha256": content_sha,
+                            "opened_at": row["opened_at"],
+                            "closed_at": row["closed_at"],
+                        }
+                    )
+
+                    lt_sha = hashlib.sha256(
+                        f"{ticket}|{lesson['result']}|{lesson['mistake_signature']}|{lesson['future_rule']}".encode("utf-8")
+                    ).hexdigest()
+                    lt_rows.append(
+                        {
+                            "memory_key": f"lesson:{ticket}",
+                            "agent_module": "LEARNING_AI",
+                            "category": "WIN_PLAYBOOK" if lesson["result"] == "WIN" else "LOSS_RULE",
+                            "symbol": symbol,
+                            "timeframe": timeframe,
+                            "session_tag": session_tag,
+                            "strategy_name": strategy,
+                            "title": f"{symbol} {side} ({lesson['result']}) — {lesson['mistake_signature']}",
+                            "rule_or_insight": str(lesson["future_rule"]),
+                            "evidence": {
+                                "trade_id": ticket,
+                                "pnl": lesson["pnl"],
+                                "reason_why": lesson["reason_why"],
+                                "mistake_signature": lesson["mistake_signature"],
+                            },
+                            "confidence_score": 82.0 if lesson["result"] == "WIN" else 85.0,
+                            "times_observed": 1,
+                            "is_active": bool(lesson.get("is_active_rule", True)),
+                            "checksum_sha256": lt_sha,
+                        }
+                    )
+
+                self._safe_sb(
+                    "ai_memory_experiences.upsert",
+                    lambda rows=exp_rows: self.sb.table("ai_memory_experiences").upsert(
+                        rows, on_conflict="trade_ticket", ignore_duplicates=True
+                    ).execute(),
+                    retries=1,
+                )
+                self._safe_sb(
+                    "ai_memory_long_term.upsert",
+                    lambda rows=lt_rows: self.sb.table("ai_memory_long_term").upsert(
+                        rows, on_conflict="memory_key", ignore_duplicates=True
+                    ).execute(),
+                    retries=1,
+                )
+
+                latest_row = sorted(new_rows, key=lambda x: str(x.get("closed_at") or ""))[-1]
+                self._safe_sb(
+                    "ai_memory_short_term.upsert",
+                    lambda lr=latest_row: self.sb.table("ai_memory_short_term").upsert(
+                        {
+                            "memory_key": "worker:last_closed_trade_context",
+                            "agent_module": "MT5_EXECUTOR",
+                            "symbol": str(lr["symbol"]),
+                            "session_tag": self.classify_utc_session(datetime.now(timezone.utc).hour),
+                            "summary": (
+                                f"Latest closed demo trade #{lr['ticket']}: {lr['symbol']} {lr['side']} "
+                                f"-> {lr['result']} (${float(lr['pnl_usd']):.2f})."
+                            ),
+                            "content": {
+                                "ticket": int(lr["ticket"]),
+                                "symbol": str(lr["symbol"]),
+                                "side": str(lr["side"]),
+                                "result": str(lr["result"]),
+                                "pnl_usd": float(lr["pnl_usd"]),
+                                "strategy_used": str(lr.get("strategy_used") or ""),
+                                "closed_at": str(lr.get("closed_at") or ""),
+                            },
+                            "importance": 8,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                        on_conflict="memory_key",
+                    ).execute(),
+                    retries=1,
+                )
+        except Exception as mem_exc:
+            logger.debug(f"Phase 1 permanent memory sync skipped (will retry): {mem_exc}")
 
     # -------------------------------------------------------------------------
     # Asynchronous Background Supabase Sync Thread (Throttled to 30s for Nano)

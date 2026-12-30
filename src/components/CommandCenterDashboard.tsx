@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Clock,
   Cpu,
+  Database,
   Globe,
   History,
   Layers,
@@ -43,6 +44,7 @@ import TradeHistoryAnalyticsTab from "@/components/TradeHistoryAnalyticsTab";
 import LinkOpenerTab from "@/components/LinkOpenerTab";
 import MkMentalityTab from "@/components/MkMentalityTab";
 import MkSecondBrainTab from "@/components/MkSecondBrainTab";
+import MemoryHealthPanel from "@/components/MemoryHealthPanel";
 import LiveMarketWatchStrip from "@/components/LiveMarketWatchStrip";
 import { fetchLiveCoreFromSupabaseClient } from "@/lib/supabaseClient";
 import {
@@ -60,6 +62,7 @@ interface CommandCenterDashboardProps {
 type ActiveTab =
   | "COMMAND"
   | "MK_MENTALITY"
+  | "MEMORY_HEALTH"
   | "MK_SECOND_BRAIN"
   | "HISTORY_PNL"
   | "SIGNALS"
@@ -630,6 +633,11 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
               icon: Brain,
             },
             {
+              id: "MEMORY_HEALTH" as ActiveTab,
+              label: `Memory & Protection`,
+              icon: Database,
+            },
+            {
               id: "MK_SECOND_BRAIN" as ActiveTab,
               label: `Mk Second Brain & Product OS`,
               icon: Layers,
@@ -935,6 +943,11 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             onRefresh={fetchSnapshot}
             onStatusMessage={(msg) => showNotice("ok", msg)}
           />
+        )}
+
+        {/* PHASE 1: PERMANENT MEMORY HEALTH & DATA PROTECTION TAB */}
+        {activeTab === "MEMORY_HEALTH" && (
+          <MemoryHealthPanel onStatusMessage={(msg) => showNotice("ok", msg)} />
         )}
 
         {/* MK MENTALITY SECOND BRAIN + PRODUCT OPERATING SYSTEM */}

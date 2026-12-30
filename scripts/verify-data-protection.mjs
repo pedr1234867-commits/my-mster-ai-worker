@@ -17,6 +17,10 @@ const PROTECTED_TABLES = [
   "mk_trading_journal",
   "open_positions",
   "worker_control",
+  "ai_memory_experiences",
+  "ai_memory_long_term",
+  "ai_memory_short_term",
+  "ai_memory_backups",
 ];
 
 function walkFiles(dir, exts) {
@@ -186,4 +190,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log("✓ Data-Protection Guardrail passed (5 protected tables guarded, 0 fake seed artifacts, live Exness MT5 Supabase sync verified).");
+console.log(`✓ Data-Protection Guardrail passed (${PROTECTED_TABLES.length} protected tables guarded, 0 fake seed artifacts, live Exness MT5 Supabase sync verified).`);

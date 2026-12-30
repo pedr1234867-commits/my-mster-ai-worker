@@ -25,6 +25,9 @@ mt5_executor/.venv/
 !.env.example
 mt5_executor/.env
 
+# Runtime Local Memory Backups
+backups/*.json
+
 # Debug & OS files
 npm-debug.log*
 yarn-debug.log*

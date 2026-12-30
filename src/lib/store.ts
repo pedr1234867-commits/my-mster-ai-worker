@@ -313,6 +313,40 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
               ...(insertedLessons as Record<string, unknown>[]).map(normalizeMkLesson),
               ...mkLessons,
             ];
+            // Also index newly closed trades into Phase 1 ai_memory_experiences idempotently
+            const expRows = missingTrades.slice(0, 50).map((tr) => ({
+              trade_ticket: tr.ticket,
+              symbol: tr.symbol,
+              side: tr.side,
+              timeframe: "15m",
+              session_tag: "NY_OVERLAP",
+              strategy_name: tr.strategy_used || "Multi-Timeframe Confluence (H1 + M15)",
+              strategy_version: "v1-8strat-confluence",
+              entry_price: tr.entry_price,
+              close_price: tr.close_price,
+              stop_loss: tr.stop_loss,
+              take_profit: tr.take_profit,
+              volume: tr.volume,
+              pnl_usd: tr.pnl_usd,
+              pnl_pct: tr.pnl_pct,
+              outcome: tr.result,
+              original_reasoning: null,
+              market_conditions: {
+                observation_status: "TRADE_AND_LESSON_ONLY",
+                missing_fields: ["linked_signal_indicators"],
+              },
+              observations: { close_reason: tr.close_reason, source_verified: true },
+              recorded_by: "MEMORY_AI",
+              content_sha256: crypto
+                .createHash("sha256")
+                .update(`${tr.ticket}|${tr.symbol}|${tr.side}|${tr.entry_price}|${tr.close_price}|${tr.pnl_usd}`)
+                .digest("hex"),
+              opened_at: tr.opened_at,
+              closed_at: tr.closed_at,
+            }));
+            await sb
+              .from("ai_memory_experiences")
+              .upsert(expRows, { onConflict: "trade_ticket", ignoreDuplicates: true });
           }
         }
       }

@@ -437,3 +437,185 @@ export interface DashboardSnapshot {
   mkLessons: MkMentalityLesson[];
   strategyLeaderboard?: StrategyLeaderboardRow[];
 }
+
+// ============================================================================
+// PHASE 1 — Permanent AI Memory, Experience Ledger & Backup Architecture
+// Modular foundation ready for Master AI Brain, Memory AI, Critic AI,
+// Research AI, Learning AI, and AI Council.
+// ============================================================================
+export type CognitiveAgentModule =
+  | "MASTER_AI_BRAIN"
+  | "MEMORY_AI"
+  | "CRITIC_AI"
+  | "RESEARCH_AI"
+  | "LEARNING_AI"
+  | "AI_COUNCIL"
+  | "MT5_EXECUTOR";
+
+export type LongTermMemoryCategory =
+  | "LOSS_RULE"
+  | "WIN_PLAYBOOK"
+  | "MARKET_REGIME"
+  | "STRATEGY_PROFILE"
+  | "SYSTEM_CONFIG"
+  | "HISTORICAL_FACT";
+
+export type BackupType =
+  | "AUTO_SNAPSHOT"
+  | "MANUAL_EXPORT"
+  | "PRE_MIGRATION_GUARD"
+  | "RECOVERY_CHECKPOINT";
+
+export interface ShortTermMemoryRecord {
+  id: string;
+  memory_key: string;
+  agent_module: CognitiveAgentModule;
+  symbol: string | null;
+  session_tag: string | null;
+  summary: string;
+  content: Record<string, unknown>;
+  importance: number;
+  expires_at: string | null;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface LongTermMemoryRecord {
+  id: string;
+  memory_key: string;
+  agent_module: CognitiveAgentModule;
+  category: LongTermMemoryCategory;
+  symbol: string | null;
+  timeframe: string | null;
+  session_tag: string | null;
+  strategy_name: string | null;
+  title: string;
+  rule_or_insight: string;
+  evidence: Record<string, unknown>;
+  confidence_score: number;
+  times_observed: number;
+  is_active: boolean;
+  source_lesson_id: string | null;
+  checksum_sha256: string;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface TradeExperienceRecord {
+  id: string;
+  trade_ticket: number;
+  position_id: number | null;
+  symbol: string;
+  side: "BUY" | "SELL";
+  timeframe: string;
+  session_tag: string;
+  strategy_name: string;
+  strategy_version: string;
+  entry_price: number;
+  close_price: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  volume: number;
+  pnl_usd: number;
+  pnl_pct: number;
+  outcome: "WIN" | "LOSS" | "BREAKEVEN";
+  original_reasoning: string | null;
+  market_conditions: Record<string, unknown>;
+  observations: Record<string, unknown>;
+  recorded_by: string;
+  content_sha256: string;
+  opened_at: string;
+  closed_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemoryBackupSummary {
+  id: string;
+  backup_label: string;
+  backup_type: BackupType;
+  source_environment: string;
+  checksum_sha256: string;
+  counts: Record<string, number>;
+  verified: boolean;
+  notes: string;
+  created_by: string;
+  created_at: string;
+  storage_location: "SUPABASE_VAULT" | "WORKSPACE_LOCAL_FILE" | "HYBRID";
+}
+
+export interface MemoryIntegrityCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface MemoryMissingDataDiagnostic {
+  field: string;
+  affectedCount: number;
+  status: "EXPLAINED_NO_FAKE_DATA" | "OK";
+  detail: string;
+}
+
+export interface MemoryHealthReport {
+  checkedAt: string;
+  databaseConnected: boolean;
+  storageMode: "SUPABASE_CONNECTED" | "SERVER_ENCRYPTED_MEMORY";
+  writeAccessMode: "SERVICE_ROLE_FULL" | "READ_ONLY_ANON";
+  demoModeLocked: boolean;
+  accountLogin: string;
+  counts: {
+    tradeHistoryTotal: number;
+    tradeWins: number;
+    tradeLosses: number;
+    tradeBreakevens: number;
+    mkLessonsTotal: number;
+    mkActiveRules: number;
+    mkJournalTotal: number;
+    openPositionsTotal: number;
+    experiencesTotal: number;
+    signalMatchedExperiences: number;
+    shortTermMemoriesTotal: number;
+    longTermMemoriesTotal: number;
+    backupsTotal: number;
+  };
+  integrityChecks: MemoryIntegrityCheck[];
+  missingDataDiagnostics: MemoryMissingDataDiagnostic[];
+  latestBackup: MemoryBackupSummary | null;
+  recentBackups: MemoryBackupSummary[];
+  recentExperiences: TradeExperienceRecord[];
+  activeAgentModules: Array<{
+    module: CognitiveAgentModule;
+    role: string;
+    phase1Status: "READY" | "ACTIVE";
+  }>;
+}
+
+export interface MemoryRetrievalQuery {
+  symbol?: string;
+  side?: "BUY" | "SELL";
+  timeframe?: string;
+  sessionTag?: string;
+  strategyName?: string;
+  outcome?: "WIN" | "LOSS" | "BREAKEVEN";
+  category?: LongTermMemoryCategory;
+  agentModule?: CognitiveAgentModule;
+  limit?: number;
+}
+
+export interface MemoryRetrievalResult {
+  queriedAt: string;
+  query: MemoryRetrievalQuery;
+  experiences: TradeExperienceRecord[];
+  longTermRules: LongTermMemoryRecord[];
+  shortTermContext: ShortTermMemoryRecord[];
+  stats: {
+    matchedExperiences: number;
+    wins: number;
+    losses: number;
+    winRatePct: number;
+    netPnlUsd: number;
+    signalMatchedCount: number;
+  };
+}
+
