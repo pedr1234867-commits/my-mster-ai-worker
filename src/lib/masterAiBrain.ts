@@ -1,0 +1,154 @@
+import "server-only";
+import {
+  getMemoryHealthReport,
+  retrieveRelevantMemories,
+} from "@/lib/cognitiveMemory";
+import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
+import {
+  MasterBrainOverview,
+  MasterBrainResearchBriefing,
+  MasterBrainSymbolBreakdown,
+} from "@/types/system";
+
+/**
+ * PHASE 2 — MK MASTER AI BRAIN (Central Read-Only Research Coordinator)
+ *
+ * Strictly read-only interface over Phase 1 Permanent Memory (`ai_memory_experiences`,
+ * `ai_memory_long_term`, `ai_memory_short_term`) and existing MK Mentality health telemetry.
+ * - Zero duplicate memory databases.
+ * - Zero competing learning engines.
+ * - Zero modifications to live MT5 trading strategies or execution rules.
+ * - Upcoming modules (Memory AI, Market Research AI, Critic AI, Strategy Research AI,
+ *   Simulation AI, Learning AI, AI Council) are exposed strictly as labeled integration slots.
+ */
+export { MASTER_BRAIN_MODULE_SLOTS };
+
+export async function runReadOnlyResearchBriefing(
+  symbolFilter?: string
+): Promise<MasterBrainResearchBriefing> {
+  const startedAt = Date.now();
+  const normalizedSymbol =
+    symbolFilter && symbolFilter !== "ALL"
+      ? symbolFilter.trim().toUpperCase()
+      : undefined;
+
+  const memoryResult = await retrieveRelevantMemories({
+    symbol: normalizedSymbol,
+    limit: 200,
+  });
+
+  return {
+    queriedAt: memoryResult.queriedAt,
+    queryDurationMs: Math.max(1, Date.now() - startedAt),
+    symbolFilter: normalizedSymbol || "ALL",
+    matchedExperiences: memoryResult.stats.matchedExperiences,
+    wins: memoryResult.stats.wins,
+    losses: memoryResult.stats.losses,
+    winRatePct: memoryResult.stats.winRatePct,
+    netPnlUsd: memoryResult.stats.netPnlUsd,
+    signalMatchedCount: memoryResult.stats.signalMatchedCount,
+    activeLongTermRulesCount: memoryResult.longTermRules.length,
+    shortTermCheckpointsCount: memoryResult.shortTermContext.length,
+    topLongTermRules: memoryResult.longTermRules.slice(0, 6),
+    recentExperiences: memoryResult.experiences.slice(0, 6),
+  };
+}
+
+export async function getMasterBrainOverview(
+  symbolFilter?: string
+): Promise<MasterBrainOverview> {
+  const startedAt = Date.now();
+
+  const [health, allMemory, briefing] = await Promise.all([
+    getMemoryHealthReport(),
+    retrieveRelevantMemories({ limit: 200 }),
+    symbolFilter && symbolFilter !== "ALL"
+      ? runReadOnlyResearchBriefing(symbolFilter)
+      : Promise.resolve(null),
+  ]);
+
+  const effectiveBriefing: MasterBrainResearchBriefing = briefing ?? {
+    queriedAt: allMemory.queriedAt,
+    queryDurationMs: Math.max(1, Date.now() - startedAt),
+    symbolFilter: "ALL",
+    matchedExperiences: allMemory.stats.matchedExperiences,
+    wins: allMemory.stats.wins,
+    losses: allMemory.stats.losses,
+    winRatePct: allMemory.stats.winRatePct,
+    netPnlUsd: allMemory.stats.netPnlUsd,
+    signalMatchedCount: allMemory.stats.signalMatchedCount,
+    activeLongTermRulesCount: allMemory.longTermRules.length,
+    shortTermCheckpointsCount: allMemory.shortTermContext.length,
+    topLongTermRules: allMemory.longTermRules.slice(0, 6),
+    recentExperiences: allMemory.experiences.slice(0, 6),
+  };
+
+  // Compute genuine per-symbol breakdown directly from stored experiences
+  const bySymbol = new Map<
+    string,
+    { total: number; wins: number; losses: number; pnl: number }
+  >();
+  for (const exp of allMemory.experiences) {
+    const entry = bySymbol.get(exp.symbol) ?? {
+      total: 0,
+      wins: 0,
+      losses: 0,
+      pnl: 0,
+    };
+    entry.total += 1;
+    if (exp.outcome === "WIN") entry.wins += 1;
+    if (exp.outcome === "LOSS") entry.losses += 1;
+    entry.pnl += exp.pnl_usd;
+    bySymbol.set(exp.symbol, entry);
+  }
+
+  const symbolBreakdown: MasterBrainSymbolBreakdown[] = Array.from(bySymbol.entries())
+    .map(([symbol, s]) => ({
+      symbol,
+      totalTrades: s.total,
+      wins: s.wins,
+      losses: s.losses,
+      winRatePct: s.total > 0 ? Number(((s.wins / s.total) * 100).toFixed(1)) : 0,
+      netPnlUsd: Number(s.pnl.toFixed(2)),
+    }))
+    .sort((a, b) => b.totalTrades - a.totalTrades);
+
+  const passedCount = health.integrityChecks.filter((c) => c.passed).length;
+  const totalCount = health.integrityChecks.length;
+
+  return {
+    generatedAt: new Date().toISOString(),
+    coordinatorMode: "READ_ONLY_RESEARCH",
+    demoModeLocked: health.demoModeLocked,
+    accountLogin: health.accountLogin,
+    databaseConnected: health.databaseConnected,
+    writeAccessMode: health.writeAccessMode,
+    integritySummary: {
+      passedCount,
+      totalCount,
+      allPassed: totalCount > 0 && passedCount === totalCount,
+    },
+    counters: {
+      tradeHistoryTotal: health.counts.tradeHistoryTotal,
+      tradeWins: health.counts.tradeWins,
+      tradeLosses: health.counts.tradeLosses,
+      experiencesTotal: health.counts.experiencesTotal,
+      signalMatchedExperiences: health.counts.signalMatchedExperiences,
+      longTermMemoriesTotal: health.counts.longTermMemoriesTotal,
+      shortTermMemoriesTotal: health.counts.shortTermMemoriesTotal,
+      mkLessonsTotal: health.counts.mkLessonsTotal,
+      mkActiveLossRules: health.counts.mkActiveRules,
+      backupsTotal: health.counts.backupsTotal,
+    },
+    genuineActivity: {
+      latestExperienceClosedAt: allMemory.experiences[0]?.closed_at ?? null,
+      latestBackupLabel: health.latestBackup?.backup_label ?? null,
+      latestBackupAt: health.latestBackup?.created_at ?? null,
+      healthCheckedAt: health.checkedAt,
+      queryDurationMs: Math.max(1, Date.now() - startedAt),
+    },
+    symbolBreakdown,
+    moduleSlots: MASTER_BRAIN_MODULE_SLOTS,
+    briefing: effectiveBriefing,
+  };
+}

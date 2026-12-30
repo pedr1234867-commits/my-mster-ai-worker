@@ -619,3 +619,87 @@ export interface MemoryRetrievalResult {
   };
 }
 
+// ============================================================================
+// PHASE 2 — MK MASTER AI BRAIN (Read-Only Central Research Coordinator)
+// ============================================================================
+export type MasterBrainUpcomingAgentId =
+  | "MEMORY_AI"
+  | "MARKET_RESEARCH_AI"
+  | "CRITIC_AI"
+  | "STRATEGY_RESEARCH_AI"
+  | "SIMULATION_AI"
+  | "LEARNING_AI"
+  | "AI_COUNCIL";
+
+export interface MasterBrainModuleSlot {
+  id: "MASTER_AI_BRAIN" | MasterBrainUpcomingAgentId;
+  name: string;
+  phaseTarget: string;
+  status: "ACTIVE_READ_ONLY" | "UPCOMING_MODULE";
+  purpose: string;
+  integrationContract: string;
+  accentColor: "gold" | "emerald" | "cyan";
+}
+
+export interface MasterBrainSymbolBreakdown {
+  symbol: string;
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+}
+
+export interface MasterBrainResearchBriefing {
+  queriedAt: string;
+  queryDurationMs: number;
+  symbolFilter: string;
+  matchedExperiences: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  signalMatchedCount: number;
+  activeLongTermRulesCount: number;
+  shortTermCheckpointsCount: number;
+  topLongTermRules: LongTermMemoryRecord[];
+  recentExperiences: TradeExperienceRecord[];
+}
+
+export interface MasterBrainOverview {
+  generatedAt: string;
+  coordinatorMode: "READ_ONLY_RESEARCH";
+  demoModeLocked: boolean;
+  accountLogin: string;
+  databaseConnected: boolean;
+  writeAccessMode: "SERVICE_ROLE_FULL" | "READ_ONLY_ANON";
+  integritySummary: {
+    passedCount: number;
+    totalCount: number;
+    allPassed: boolean;
+  };
+  counters: {
+    tradeHistoryTotal: number;
+    tradeWins: number;
+    tradeLosses: number;
+    experiencesTotal: number;
+    signalMatchedExperiences: number;
+    longTermMemoriesTotal: number;
+    shortTermMemoriesTotal: number;
+    mkLessonsTotal: number;
+    mkActiveLossRules: number;
+    backupsTotal: number;
+  };
+  genuineActivity: {
+    latestExperienceClosedAt: string | null;
+    latestBackupLabel: string | null;
+    latestBackupAt: string | null;
+    healthCheckedAt: string;
+    queryDurationMs: number;
+  };
+  symbolBreakdown: MasterBrainSymbolBreakdown[];
+  moduleSlots: MasterBrainModuleSlot[];
+  briefing: MasterBrainResearchBriefing;
+}
+
+

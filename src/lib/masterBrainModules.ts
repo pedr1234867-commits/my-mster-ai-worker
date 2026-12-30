@@ -1,0 +1,89 @@
+import type { MasterBrainModuleSlot } from "@/types/system";
+
+/**
+ * Shared modular slot registry for Phase 2 MK Master AI Brain.
+ * Clearly distinguishes the active read-only Phase 2 Coordinator from
+ * upcoming Phase 3-6 cognitive modules (not yet implemented).
+ */
+export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
+  {
+    id: "MASTER_AI_BRAIN",
+    name: "MK Master AI Brain",
+    phaseTarget: "Phase 2 (Active)",
+    status: "ACTIVE_READ_ONLY",
+    purpose:
+      "Central read-only cognitive research coordinator reading verified Phase 1 historical memory and backend health.",
+    integrationContract: "GET /api/brain/master -> getMasterBrainOverview()",
+    accentColor: "gold",
+  },
+  {
+    id: "MEMORY_AI",
+    name: "Memory AI",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future episodic & semantic recall synthesizer indexing recurring market conditions and experience similarity.",
+    integrationContract: "Consumes retrieveRelevantMemories() [Read-Only Interface Ready]",
+    accentColor: "emerald",
+  },
+  {
+    id: "MARKET_RESEARCH_AI",
+    name: "Market Research AI",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future multi-timeframe market regime, volatility, and session liquidity research analyst.",
+    integrationContract: "Consumes ai_memory_experiences.market_conditions [Interface Ready]",
+    accentColor: "cyan",
+  },
+  {
+    id: "CRITIC_AI",
+    name: "Critic AI",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future pre-trade & post-trade historical mistake auditor stress-testing setups against recorded loss signatures.",
+    integrationContract: "Consumes mk_mentality_lessons + LOSS_RULE records [Interface Ready]",
+    accentColor: "gold",
+  },
+  {
+    id: "STRATEGY_RESEARCH_AI",
+    name: "Strategy Research AI",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future historical strategy edge, expectancy, and pair/session stability researcher across demo trades.",
+    integrationContract: "Consumes ai_memory_experiences.strategy_version [Interface Ready]",
+    accentColor: "cyan",
+  },
+  {
+    id: "SIMULATION_AI",
+    name: "Simulation AI",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future historical replay & counterfactual walk-forward evaluator restricted strictly to demo research.",
+    integrationContract: "Consumes verified historical snapshots [Interface Ready]",
+    accentColor: "emerald",
+  },
+  {
+    id: "LEARNING_AI",
+    name: "Learning AI",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future adaptive pattern distiller promoting validated demo observations into long-term playbooks.",
+    integrationContract: "Reads/proposes ai_memory_long_term updates [Interface Ready]",
+    accentColor: "emerald",
+  },
+  {
+    id: "AI_COUNCIL",
+    name: "AI Council",
+    phaseTarget: "Upcoming Module",
+    status: "UPCOMING_MODULE",
+    purpose:
+      "Future multi-agent deliberation & consensus weighting board coordinating all cognitive modules.",
+    integrationContract: "Aggregates module slot reports into Master Coordinator [Interface Ready]",
+    accentColor: "gold",
+  },
+];

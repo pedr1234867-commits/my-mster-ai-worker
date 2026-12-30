@@ -13,6 +13,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import type { AISignal, MkMentalityLesson } from "@/types/system";
+import MkMasterAiBrain from "@/components/MkMasterAiBrain";
 
 interface Props {
   lessons: MkMentalityLesson[];
@@ -129,6 +130,9 @@ export default function MkMentalityTab({
 
   return (
     <div className="space-y-5">
+      {/* PHASE 2: MK MASTER AI BRAIN (Premium Neural Coordinator above preserved MK Mentality Vault) */}
+      <MkMasterAiBrain lessons={safeLessons} />
+
       {/* Header & Self-Learning Summary KPIs */}
       <div className="bg-gradient-to-r from-[#0d1424] via-[#11192e] to-[#0d1424] border border-violet-500/30 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
