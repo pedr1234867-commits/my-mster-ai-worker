@@ -81,7 +81,8 @@ T = TypeVar("T")
 # Strict Configuration & Strategy Registry
 # -----------------------------------------------------------------------------
 MAGIC_NUMBER = 202605
-SYNC_INTERVAL_SECONDS = 2.0
+SYNC_INTERVAL_SECONDS = 2.0             # Local MT5 Profit-Lock & position watch runs every 2s
+SUPABASE_SYNC_INTERVAL_SECONDS = 30.0   # Throttle routine Supabase sync to 30s to prevent Nano overload
 LOCAL_SCAN_INTERVAL_SECONDS = 60.0
 HEARTBEAT_GRACE_SECONDS = 300.0   # 5-minute (300s) grace window for network/Supabase delays
 PROFIT_LOCK_ACTIVATION_USD = 10.0  # Activate 50% Profit-Lock once live pos.profit >= +$10.00
@@ -1442,10 +1443,10 @@ class ExnessMT5Worker:
                     "updated_at": now_iso,
                 })
 
-        # Prepare closed history batch every 15s locally from MT5, then flush async
+        # Prepare closed history batch every 30s locally from MT5, then flush async
         win_rate_pct = float(ctrl.get("win_rate_pct", 0.0))
         closed_batch_payload: Optional[Dict[str, Any]] = None
-        if time.time() - self.last_history_sync >= 15.0:
+        if time.time() - self.last_history_sync >= SUPABASE_SYNC_INTERVAL_SECONDS:
             try:
                 closed_rows, computed_wr = self._collect_closed_history_local(
                     float(acct.balance), fallback_win_rate=win_rate_pct
@@ -1457,7 +1458,10 @@ class ExnessMT5Worker:
                 logger.warning(f"Local MT5 history read failed (retrying next cycle): {hist_exc}")
             self.last_history_sync = time.time()
 
-        # Hand snapshot off to async Supabase thread (never stalls 2s MT5 Profit-Lock loop)
+        # Hand snapshot off to async Supabase thread (throttled to 30s; wakes immediately on ticket changes)
+        ticket_set = set(live_tickets)
+        tickets_changed = ticket_set != getattr(self, "_last_queued_tickets", None)
+        self._last_queued_tickets = ticket_set
         with self._state_lock:
             self._latest_telemetry_payload = {
                 "live_rows": live_rows,
@@ -1482,7 +1486,10 @@ class ExnessMT5Worker:
             }
             if closed_batch_payload is not None:
                 self._pending_history_payload = closed_batch_payload
-        self._sync_event.set()
+            if tickets_changed:
+                self._urgent_positions_sync = True
+        if tickets_changed:
+            self._sync_event.set()
 
         # Run 60s Native MT5 8-Strategy Confluence Scan + Execute Pending Signals
         # (Only new entries pause when ai_running=False or breaker_tripped=True; open trades remain protected)
@@ -1692,36 +1699,36 @@ class ExnessMT5Worker:
             logger.warning(f"Automatic Mk trading journal sync skipped (will retry): {journal_exc}")
 
     # -------------------------------------------------------------------------
-    # Asynchronous Background Supabase Sync Thread (Never Blocks 2s MT5 Loop)
+    # Asynchronous Background Supabase Sync Thread (Throttled to 30s for Nano)
     # -------------------------------------------------------------------------
     def _supabase_sync_loop(self) -> None:
-        last_cache_refresh = 0.0
+        last_routine_sync = 0.0
         while not self._stop_event.is_set():
             try:
                 self._sync_event.wait(timeout=2.0)
                 self._sync_event.clear()
 
-                # 1. Read worker_control & preserve last known ACTIVE/PAUSED state on timeouts
-                ctrl_resp = self._safe_sb(
-                    "worker_control.select",
-                    lambda: self.sb.table("worker_control").select("*").eq("id", 1).single().execute(),
-                    default=None,
-                    retries=1,
+                now = time.time()
+                routine_due = (last_routine_sync == 0.0) or (
+                    now - last_routine_sync >= SUPABASE_SYNC_INTERVAL_SECONDS
                 )
-                if ctrl_resp is not None and ctrl_resp.data is not None:
-                    ctrl_data = ctrl_resp.data
-                    with self._state_lock:
-                        self._cached_ctrl = dict(ctrl_data)
-                        if "ai_worker_running" in ctrl_data and ctrl_data.get("ai_worker_running") is not None:
-                            self.last_known_ai_running = bool(ctrl_data.get("ai_worker_running"))
-                        if bool(ctrl_data.get("emergency_close_all", False)):
-                            self._emergency_close_requested = True
 
-                # 2. Handle explicit Owner emergency reset acknowledgement if triggered
                 with self._state_lock:
                     reset_emergency = getattr(self, "_pending_emergency_reset", False)
                     if reset_emergency:
                         self._pending_emergency_reset = False
+                    urgent_positions = getattr(self, "_urgent_positions_sync", False)
+                    if urgent_positions:
+                        self._urgent_positions_sync = False
+                    has_urgent_signals = bool(
+                        self._pending_signals_insert or self._pending_signal_updates
+                    )
+                    has_urgent_logs = bool(self._pending_log_queue)
+
+                if not (routine_due or reset_emergency or urgent_positions or has_urgent_signals or has_urgent_logs):
+                    continue
+
+                # 1. Handle explicit Owner emergency reset acknowledgement immediately
                 if reset_emergency:
                     self._safe_sb(
                         "worker_control.emergency_reset",
@@ -1731,7 +1738,7 @@ class ExnessMT5Worker:
                         retries=2,
                     )
 
-                # 3. Drain queued logs
+                # 2. Drain queued logs (batched)
                 with self._state_lock:
                     logs_to_send = list(self._pending_log_queue)
                     self._pending_log_queue.clear()
@@ -1742,7 +1749,7 @@ class ExnessMT5Worker:
                         retries=1,
                     )
 
-                # 4. Drain pending signal inserts & status updates
+                # 3. Drain pending signal inserts & status updates immediately
                 with self._state_lock:
                     sigs_to_insert = list(self._pending_signals_insert)
                     self._pending_signals_insert.clear()
@@ -1783,69 +1790,96 @@ class ExnessMT5Worker:
                         retries=1,
                     )
 
-                # 5. Flush latest open_positions + heartbeat telemetry
-                with self._state_lock:
-                    telemetry = self._latest_telemetry_payload
-                    self._latest_telemetry_payload = None
-                    history_payload = self._pending_history_payload
-                    self._pending_history_payload = None
+                # 4. Flush open_positions immediately on open/close ticket change, or every 30s
+                if routine_due or urgent_positions:
+                    with self._state_lock:
+                        telemetry = self._latest_telemetry_payload
+                        if routine_due:
+                            self._latest_telemetry_payload = None
+                    if telemetry is not None:
+                        live_rows = telemetry["live_rows"]
+                        journal_open_rows = telemetry["journal_open_rows"]
+                        live_tickets = telemetry["live_tickets"]
 
-                if telemetry is not None:
-                    live_rows = telemetry["live_rows"]
-                    journal_open_rows = telemetry["journal_open_rows"]
-                    live_tickets = telemetry["live_tickets"]
-                    hb_payload = telemetry["heartbeat"]
+                        if live_rows:
+                            self._safe_sb(
+                                "open_positions.upsert",
+                                lambda rows=live_rows: self.sb.table("open_positions").upsert(rows, on_conflict="ticket").execute(),
+                                retries=1,
+                            )
+                        if journal_open_rows:
+                            self._safe_sb(
+                                "mk_trading_journal.upsert_open",
+                                lambda rows=journal_open_rows: self.sb.table("mk_trading_journal").upsert(rows, on_conflict="position_id").execute(),
+                                retries=1,
+                            )
 
-                    if live_rows:
-                        self._safe_sb(
-                            "open_positions.upsert",
-                            lambda rows=live_rows: self.sb.table("open_positions").upsert(rows, on_conflict="ticket").execute(),
+                        existing_resp = self._safe_sb(
+                            "open_positions.select",
+                            lambda: self.sb.table("open_positions").select("ticket").execute(),
+                            default=None,
                             retries=1,
                         )
-                    if journal_open_rows:
-                        self._safe_sb(
-                            "mk_trading_journal.upsert_open",
-                            lambda rows=journal_open_rows: self.sb.table("mk_trading_journal").upsert(rows, on_conflict="position_id").execute(),
-                            retries=1,
-                        )
-
-                    existing_resp = self._safe_sb(
-                        "open_positions.select",
-                        lambda: self.sb.table("open_positions").select("ticket").execute(),
-                        default=None,
-                        retries=1,
-                    )
-                    if existing_resp is not None:
-                        for row in existing_resp.data or []:
-                            if int(row["ticket"]) not in live_tickets:
-                                tkt = row["ticket"]
+                        if existing_resp is not None:
+                            stale_tickets = [
+                                row["ticket"]
+                                for row in (existing_resp.data or [])
+                                if int(row["ticket"]) not in live_tickets
+                            ]
+                            if stale_tickets:
                                 self._safe_sb(
-                                    "open_positions.delete_closed",
-                                    lambda t=tkt: self.sb.table("open_positions").delete().eq("ticket", t).execute(),
+                                    "open_positions.delete_closed_batch",
+                                    lambda tkts=stale_tickets: self.sb.table("open_positions").delete().in_("ticket", tkts).execute(),
                                     retries=1,
                                 )
 
-                    hb_resp = self._safe_sb(
-                        "worker_control.heartbeat",
-                        lambda payload=hb_payload: self.sb.table("worker_control").update(payload).eq("id", 1).execute(),
-                        default=None,
-                        retries=1,
-                    )
-                    if hb_resp is not None:
-                        self.last_successful_heartbeat_ts = time.time()
-                    else:
-                        grace_remaining = max(
-                            0.0, HEARTBEAT_GRACE_SECONDS - (time.time() - self.last_successful_heartbeat_ts)
-                        )
-                        logger.warning(
-                            f"Heartbeat update delayed (within {HEARTBEAT_GRACE_SECONDS:.0f}s grace window; "
-                            f"{grace_remaining:.0f}s remaining) — worker remains {'ACTIVE' if self.last_known_ai_running else 'PAUSED'}."
-                        )
+                        if routine_due:
+                            hb_payload = telemetry["heartbeat"]
+                            hb_resp = self._safe_sb(
+                                "worker_control.heartbeat",
+                                lambda payload=hb_payload: self.sb.table("worker_control").update(payload).eq("id", 1).execute(),
+                                default=None,
+                                retries=1,
+                            )
+                            if hb_resp is not None:
+                                self.last_successful_heartbeat_ts = time.time()
+                            else:
+                                grace_remaining = max(
+                                    0.0, HEARTBEAT_GRACE_SECONDS - (time.time() - self.last_successful_heartbeat_ts)
+                                )
+                                logger.warning(
+                                    f"Heartbeat update delayed (within {HEARTBEAT_GRACE_SECONDS:.0f}s grace window; "
+                                    f"{grace_remaining:.0f}s remaining) — worker remains {'ACTIVE' if self.last_known_ai_running else 'PAUSED'}."
+                                )
 
+                # Skip heavy routine polls until the 30s Supabase throttle interval elapses
+                if not routine_due:
+                    continue
+
+                # 5. Read worker_control & preserve last known ACTIVE/PAUSED state on timeouts
+                ctrl_resp = self._safe_sb(
+                    "worker_control.select",
+                    lambda: self.sb.table("worker_control").select("*").eq("id", 1).single().execute(),
+                    default=None,
+                    retries=1,
+                )
+                if ctrl_resp is not None and ctrl_resp.data is not None:
+                    ctrl_data = ctrl_resp.data
+                    with self._state_lock:
+                        self._cached_ctrl = dict(ctrl_data)
+                        if "ai_worker_running" in ctrl_data and ctrl_data.get("ai_worker_running") is not None:
+                            self.last_known_ai_running = bool(ctrl_data.get("ai_worker_running"))
+                        if bool(ctrl_data.get("emergency_close_all", False)):
+                            self._emergency_close_requested = True
+
+                # 6. Flush 35-day closed history + Mk Mentality + Mk Journal every 30s
+                with self._state_lock:
+                    history_payload = self._pending_history_payload
+                    self._pending_history_payload = None
                 if history_payload is not None:
                     self._flush_closed_history_to_supabase(history_payload["rows"])
 
-                # 6. Refresh cached pending signals, Mk rules & priority weights asynchronously
+                # 7. Refresh cached pending signals, Mk rules & priority weights every 30s
                 cutoff = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
                 pend_resp = self._safe_sb(
                     "signals.select_pending",
@@ -1865,13 +1899,13 @@ class ExnessMT5Worker:
                     with self._state_lock:
                         self._cached_pending_signals = list(pend_resp.data or [])
 
-                if time.time() - last_cache_refresh >= 20.0:
-                    mk_rules = self.get_active_mk_rules()
-                    weights = self.get_strategy_priority_weights()
-                    with self._state_lock:
-                        self._cached_mk_rules = mk_rules
-                        self._cached_priority_weights = weights
-                    last_cache_refresh = time.time()
+                mk_rules = self.get_active_mk_rules()
+                weights = self.get_strategy_priority_weights()
+                with self._state_lock:
+                    self._cached_mk_rules = mk_rules
+                    self._cached_priority_weights = weights
+
+                last_routine_sync = time.time()
 
             except Exception as sync_exc:
                 logger.warning(f"Async Supabase sync loop recovered from error (MT5 2s loop unaffected): {sync_exc}")
