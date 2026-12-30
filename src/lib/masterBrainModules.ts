@@ -19,11 +19,11 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
   {
     id: "MEMORY_AI",
     name: "Memory AI",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 3 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future episodic & semantic recall synthesizer indexing recurring market conditions and experience similarity.",
-    integrationContract: "Consumes retrieveRelevantMemories() [Read-Only Interface Ready]",
+      "Episodic, semantic, working & associative historical recall with evidence traceability and memory quality auditing.",
+    integrationContract: "GET /api/brain/memory-ai -> runMemoryAiResearch()",
     accentColor: "emerald",
   },
   {

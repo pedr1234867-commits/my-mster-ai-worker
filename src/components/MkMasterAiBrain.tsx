@@ -19,6 +19,7 @@ import type {
   MkMentalityLesson,
 } from "@/types/system";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
+import MemoryAiResearchPanel from "@/components/MemoryAiResearchPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -148,7 +149,7 @@ const CORTICAL_NODES: Array<{
   { cx: 150, cy: 150, r: 4, color: "#fbbf24" },
   { cx: 250, cy: 155, r: 4, color: "#34d399" },
   // Outer satellite module anchors
-  { cx: 48, cy: 92, r: 4.5, color: "#34d399", label: "Memory AI" },
+  { cx: 48, cy: 92, r: 5.5, color: "#34d399", label: "Memory AI (LIVE)" },
   { cx: 52, cy: 232, r: 4.5, color: "#22d3ee", label: "Research AI" },
   { cx: 352, cy: 92, r: 4.5, color: "#fbbf24", label: "Critic AI" },
   { cx: 348, cy: 232, r: 4.5, color: "#22d3ee", label: "AI Council" },
@@ -386,28 +387,43 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
               />
 
               {/* Animated Interconnected Neural Pathways & Moving Signal Particles */}
-              {NEURAL_PATHS.map((np) => (
-                <g key={np.id}>
-                  <path
-                    id={np.id}
-                    d={np.d}
-                    fill="none"
-                    stroke={np.stroke}
-                    strokeWidth="1.35"
-                    strokeOpacity="0.42"
-                    strokeLinecap="round"
-                  />
-                  <circle r="2.6" fill={np.particleColor} filter="url(#neonGlow)">
-                    <animateMotion
-                      dur={np.dur}
-                      begin={np.delay}
-                      repeatCount="indefinite"
+              {NEURAL_PATHS.map((np) => {
+                const isMemoryConduit = np.id === "p9";
+                return (
+                  <g key={np.id}>
+                    <path
+                      id={np.id}
+                      d={np.d}
+                      fill="none"
+                      stroke={np.stroke}
+                      strokeWidth={isMemoryConduit ? "2.4" : "1.35"}
+                      strokeOpacity={isMemoryConduit ? "0.85" : "0.42"}
+                      strokeLinecap="round"
+                      filter={isMemoryConduit ? "url(#neonGlow)" : undefined}
+                    />
+                    <circle
+                      r={isMemoryConduit ? "3.2" : "2.6"}
+                      fill={np.particleColor}
+                      filter="url(#neonGlow)"
                     >
-                      <mpath href={`#${np.id}`} />
-                    </animateMotion>
-                  </circle>
-                </g>
-              ))}
+                      <animateMotion
+                        dur={np.dur}
+                        begin={np.delay}
+                        repeatCount="indefinite"
+                      >
+                        <mpath href={`#${np.id}`} />
+                      </animateMotion>
+                    </circle>
+                    {isMemoryConduit && (
+                      <circle r="2.6" fill="#22d3ee" filter="url(#neonGlow)">
+                        <animateMotion dur="2.2s" begin="1.0s" repeatCount="indefinite">
+                          <mpath href={`#${np.id}`} />
+                        </animateMotion>
+                      </circle>
+                    )}
+                  </g>
+                );
+              })}
 
               {/* Illuminated Cortical & Satellite Nodes */}
               {CORTICAL_NODES.map((node, idx) => (
@@ -729,18 +745,21 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            1 Active Read-Only Coordinator · 7 Upcoming Modules Clearly Labeled
+            2 Active Read-Only Modules (Master Brain + Memory AI) · 6 Upcoming Modules Clearly Labeled
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {(overview?.moduleSlots || MASTER_BRAIN_MODULE_SLOTS).map((slot) => {
             const isActive = slot.status === "ACTIVE_READ_ONLY";
+            const isMemoryAi = slot.id === "MEMORY_AI";
             return (
               <div
                 key={slot.id}
                 className={`rounded-xl p-3 border transition ${
-                  isActive
+                  isMemoryAi
+                    ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
+                    : isActive
                     ? "bg-amber-400/10 border-amber-400/40"
                     : "bg-[#070b16]/85 border-slate-800/90"
                 }`}
@@ -756,7 +775,11 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                         : "bg-slate-800 text-cyan-300 border border-slate-700"
                     }`}
                   >
-                    {isActive ? "ACTIVE · PHASE 2" : "UPCOMING MODULE"}
+                    {isMemoryAi
+                      ? "ACTIVE · PHASE 3"
+                      : isActive
+                      ? "ACTIVE · PHASE 2"
+                      : "UPCOMING MODULE"}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">
@@ -770,6 +793,9 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
           })}
         </div>
       </div>
+
+      {/* PHASE 3: ADVANCED MEMORY AI RESEARCH PANEL (Connected Read-Only to Master Brain) */}
+      <MemoryAiResearchPanel selectedSymbol={selectedSymbol} />
     </section>
   );
 }

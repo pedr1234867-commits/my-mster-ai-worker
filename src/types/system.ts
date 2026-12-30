@@ -700,6 +700,143 @@ export interface MasterBrainOverview {
   symbolBreakdown: MasterBrainSymbolBreakdown[];
   moduleSlots: MasterBrainModuleSlot[];
   briefing: MasterBrainResearchBriefing;
+  memoryAiSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    episodicTotal: number;
+    semanticClustersTotal: number;
+    qualityIssuesTotal: number;
+    contradictionsCount: number;
+    traceabilityCoveragePct: number;
+    verifiedFactsCount: number;
+    aiInterpretationsCount: number;
+    uncertainHypothesesCount: number;
+    retrievalLatencyMs: number;
+  };
+}
+
+// ============================================================================
+// PHASE 3 — ADVANCED MEMORY AI (Read-Only Historical Research Layer)
+// ============================================================================
+export type MemoryEpistemicTag =
+  | "VERIFIED_FACT"
+  | "AI_INTERPRETATION"
+  | "UNCERTAIN_HYPOTHESIS";
+
+export interface MemoryEvidenceLink {
+  tradeTicket: number;
+  experienceId: string;
+  contentSha256: string;
+  signalId: string | null;
+  lessonId: string | null;
+  longTermMemoryKey: string | null;
+  sourceTables: string[];
+}
+
+export interface EpisodicMemoryItem {
+  experience: TradeExperienceRecord;
+  evidence: MemoryEvidenceLink;
+  verifiedFactSummary: string;
+  recordedInterpretation: string | null;
+  epistemicTags: {
+    pricesAndOutcome: "VERIFIED_FACT";
+    indicatorSnapshot: "VERIFIED_FACT" | "MISSING";
+    postMortemNarrative: "AI_INTERPRETATION" | "MISSING";
+  };
+}
+
+export interface SemanticKnowledgeCluster {
+  clusterKey: string;
+  dimension: "SYMBOL" | "STRATEGY" | "SESSION" | "CATEGORY";
+  label: string;
+  totalObservations: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  activeLossRulesCount: number;
+  linkedLessons: Array<{
+    memoryKey: string;
+    title: string;
+    category: LongTermMemoryCategory;
+    ruleOrInsight: string;
+    isActive: boolean;
+    sourceTradeTicket: number | null;
+  }>;
+  epistemicTag: "VERIFIED_FACT" | "AI_INTERPRETATION";
+}
+
+export interface AssociativeMemoryMatch {
+  anchorTicket: number | null;
+  anchorLabel: string;
+  candidate: TradeExperienceRecord;
+  evidence: MemoryEvidenceLink;
+  similarityScore: number; // Deterministic feature overlap score (0-100), NOT trading accuracy
+  similarities: string[];
+  differences: string[];
+  epistemicTag: "UNCERTAIN_HYPOTHESIS";
+}
+
+export interface MemoryQualityIssue {
+  issueId: string;
+  severity: "INFO" | "WARN";
+  category: "INCOMPLETE" | "CONTRADICTORY" | "OUTDATED" | "UNSUPPORTED";
+  title: string;
+  detail: string;
+  affectedTickets: number[];
+  affectedMemoryKeys: string[];
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface MemoryQualityAuditReport {
+  totalCheckedExperiences: number;
+  totalCheckedLongTermRules: number;
+  incompleteCount: number;
+  contradictoryCount: number;
+  outdatedCount: number;
+  unsupportedCount: number;
+  traceabilityCoveragePct: number;
+  issues: MemoryQualityIssue[];
+}
+
+export interface MemoryReliabilitySummary {
+  verifiedFactsCount: number;
+  aiInterpretationsCount: number;
+  uncertainHypothesesCount: number;
+  policyNote: string;
+}
+
+export interface MemoryAiResearchQuery {
+  symbol?: string;
+  side?: "BUY" | "SELL";
+  outcome?: "WIN" | "LOSS" | "BREAKEVEN";
+  sessionTag?: string;
+  strategyName?: string;
+  focusTicket?: number;
+  limit?: number;
+}
+
+export interface MemoryAiResearchReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_RESEARCH";
+  demoModeLocked: boolean;
+  databaseConnected: boolean;
+  query: MemoryAiResearchQuery;
+  episodicMemories: EpisodicMemoryItem[];
+  semanticClusters: SemanticKnowledgeCluster[];
+  workingMemory: {
+    shortTermCheckpoints: ShortTermMemoryRecord[];
+    activeContextSummary: string;
+    focusTicket: number | null;
+    appliedFilters: string[];
+  };
+  associativeMatches: {
+    anchorTicket: number | null;
+    anchorSummary: string;
+    matches: AssociativeMemoryMatch[];
+  };
+  qualityAudit: MemoryQualityAuditReport;
+  reliabilitySummary: MemoryReliabilitySummary;
 }
 
 

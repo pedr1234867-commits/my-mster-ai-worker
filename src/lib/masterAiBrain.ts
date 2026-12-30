@@ -3,6 +3,7 @@ import {
   getMemoryHealthReport,
   retrieveRelevantMemories,
 } from "@/lib/cognitiveMemory";
+import { runMemoryAiResearch } from "@/lib/memoryAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   MasterBrainOverview,
@@ -59,12 +60,13 @@ export async function getMasterBrainOverview(
 ): Promise<MasterBrainOverview> {
   const startedAt = Date.now();
 
-  const [health, allMemory, briefing] = await Promise.all([
+  const [health, allMemory, briefing, memoryAiReport] = await Promise.all([
     getMemoryHealthReport(),
     retrieveRelevantMemories({ limit: 200 }),
     symbolFilter && symbolFilter !== "ALL"
       ? runReadOnlyResearchBriefing(symbolFilter)
       : Promise.resolve(null),
+    runMemoryAiResearch({ symbol: symbolFilter, limit: 50 }),
   ]);
 
   const effectiveBriefing: MasterBrainResearchBriefing = briefing ?? {
@@ -150,5 +152,17 @@ export async function getMasterBrainOverview(
     symbolBreakdown,
     moduleSlots: MASTER_BRAIN_MODULE_SLOTS,
     briefing: effectiveBriefing,
+    memoryAiSummary: {
+      status: "ACTIVE_READ_ONLY",
+      episodicTotal: memoryAiReport.episodicMemories.length,
+      semanticClustersTotal: memoryAiReport.semanticClusters.length,
+      qualityIssuesTotal: memoryAiReport.qualityAudit.issues.length,
+      contradictionsCount: memoryAiReport.qualityAudit.contradictoryCount,
+      traceabilityCoveragePct: memoryAiReport.qualityAudit.traceabilityCoveragePct,
+      verifiedFactsCount: memoryAiReport.reliabilitySummary.verifiedFactsCount,
+      aiInterpretationsCount: memoryAiReport.reliabilitySummary.aiInterpretationsCount,
+      uncertainHypothesesCount: memoryAiReport.reliabilitySummary.uncertainHypothesesCount,
+      retrievalLatencyMs: memoryAiReport.retrievalLatencyMs,
+    },
   };
 }
