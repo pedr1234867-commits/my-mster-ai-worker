@@ -60,9 +60,9 @@ except ImportError:
 from supabase import Client, create_client
 
 # -----------------------------------------------------------------------------
-# Logging & Global Network Timeout Setup (60s for slow mobile hotspot links)
+# Logging & Global Network Timeout Setup (10s fast fail + stateless HTTP/1.1 auto-reset)
 # -----------------------------------------------------------------------------
-NETWORK_TIMEOUT_SECONDS = 60.0
+NETWORK_TIMEOUT_SECONDS = 10.0
 socket.setdefaulttimeout(NETWORK_TIMEOUT_SECONDS)
 
 logging.basicConfig(
@@ -301,18 +301,59 @@ class ExnessMT5Worker:
         self._handled_signal_ids: set = set()
         self._emergency_close_requested: bool = False
         self._sync_thread: Optional[threading.Thread] = None
+        self._sb_client_lock = threading.Lock()
+        self._last_sb_reset_ts: float = 0.0
 
     def _create_resilient_supabase_client(self, supabase_url: str, supabase_key: str) -> Client:
         client: Client = create_client(supabase_url, supabase_key)
         if httpx is not None:
             try:
                 postgrest = getattr(client, "postgrest", None)
-                session = getattr(postgrest, "session", None)
-                if session is not None and hasattr(session, "timeout"):
-                    session.timeout = httpx.Timeout(NETWORK_TIMEOUT_SECONDS)
-            except Exception:
-                pass
+                old_session = getattr(postgrest, "session", None)
+                if postgrest is not None and old_session is not None:
+                    base_url = getattr(old_session, "base_url", "")
+                    old_headers = dict(getattr(old_session, "headers", {}) or {})
+                    old_headers["Connection"] = "close"
+                    stateless_session = httpx.Client(
+                        base_url=base_url,
+                        headers=old_headers,
+                        http2=False,
+                        timeout=httpx.Timeout(NETWORK_TIMEOUT_SECONDS, connect=5.0),
+                        limits=httpx.Limits(max_keepalive_connections=0, max_connections=10),
+                    )
+                    postgrest.session = stateless_session
+                    try:
+                        old_session.close()
+                    except Exception:
+                        pass
+                elif old_session is not None and hasattr(old_session, "timeout"):
+                    old_session.timeout = httpx.Timeout(NETWORK_TIMEOUT_SECONDS)
+            except Exception as exc:
+                logger.debug(f"HTTP/1.1 stateless session setup fallback: {exc}")
         return client
+
+    def _reset_supabase_client(self, reason: str = "") -> None:
+        with self._sb_client_lock:
+            now = time.time()
+            # Avoid rapid redundant recreations within 1.5s across parallel threads
+            if now - self._last_sb_reset_ts < 1.5:
+                return
+            self._last_sb_reset_ts = now
+            old_client = getattr(self, "sb", None)
+            if old_client is not None:
+                try:
+                    postgrest = getattr(old_client, "postgrest", None)
+                    session = getattr(postgrest, "session", None)
+                    if session is not None and hasattr(session, "close"):
+                        session.close()
+                except Exception:
+                    pass
+            self.sb = self._create_resilient_supabase_client(
+                self._supabase_url, self._supabase_key
+            )
+            logger.info(
+                f"Recreated stateless HTTP/1.1 Supabase client (auto-recovered after: {reason[:80]})"
+            )
 
     def _run_with_timeout(self, label: str, fn: Callable[[], T], timeout_sec: float = NETWORK_TIMEOUT_SECONDS) -> T:
         result_box: Dict[str, Any] = {}
@@ -349,9 +390,14 @@ class ExnessMT5Worker:
                 return self._run_with_timeout(label, fn, NETWORK_TIMEOUT_SECONDS)
             except Exception as exc:
                 last_exc = exc
+                # Immediately drop any dead HTTP/TCP socket and rebuild stateless HTTP/1.1 client
+                try:
+                    self._reset_supabase_client(f"{label}: {exc}")
+                except Exception as reset_exc:
+                    logger.warning(f"Supabase client reset failed: {reset_exc}")
                 if attempt < retries:
                     time.sleep(0.5)
-        logger.warning(f"Network/Supabase call '{label}' failed (auto-retrying next loop): {last_exc}")
+        logger.warning(f"Network/Supabase call '{label}' failed (client reset, retrying next cycle): {last_exc}")
         return default
 
     # -------------------------------------------------------------------------
@@ -519,24 +565,173 @@ class ExnessMT5Worker:
                 logger.warning(f"Profit-Lock error on position #{getattr(pos, 'ticket', '?')}: {pos_exc}")
 
     # -------------------------------------------------------------------------
-    # Mk Mentality Self-Learning: Active Mistake Rules & Auto Post-Mortem Engine
+    # Mk Mentality Self-Learning: Loss-Avoidance + Win-Focus Engine
     # -------------------------------------------------------------------------
+    @staticmethod
+    def classify_utc_session(utc_hour: int) -> str:
+        if 7 <= utc_hour <= 11:
+            return "LONDON_OPEN"
+        if 12 <= utc_hour <= 16:
+            return "NY_OVERLAP"
+        if 17 <= utc_hour <= 20:
+            return "NY_LATE"
+        if utc_hour >= 21 or utc_hour <= 1:
+            return "ROLLOVER_DEAD_ZONE"
+        return "ASIAN_SESSION"
+
+    @staticmethod
+    def extract_timeframe_from_context(text: str) -> str:
+        lower = (text or "").lower()
+        if re.search(r"(?:^|[^0-9a-z])(1h|h1)(?:$|[^0-9a-z])", lower):
+            return "1h"
+        if re.search(r"(?:^|[^0-9a-z])(15m|m15)(?:$|[^0-9a-z])", lower):
+            return "15m"
+        if re.search(r"(?:^|[^0-9a-z])(5m|m5)(?:$|[^0-9a-z])", lower):
+            return "5m"
+        return "15m"
+
     def get_active_mk_rules(self) -> List[Dict[str, Any]]:
         resp = self._safe_sb(
             "mk_mentality_lessons.select",
             lambda: (
                 self.sb.table("mk_mentality_lessons")
                 .select("*")
-                .eq("is_active_rule", True)
-                .eq("result", "LOSS")
                 .order("created_at", desc=True)
-                .limit(60)
+                .limit(120)
                 .execute()
             ),
             default=None,
             retries=1,
         )
         return (resp.data if resp else None) or []
+
+    def evaluate_mk_mentality_setup(
+        self,
+        symbol: str,
+        direction: str,
+        timeframe: str,
+        rsi14: float,
+        ema20: float,
+        ema50: float,
+        confluence_count: int,
+        strategy_name: str,
+        base_confidence: int,
+        active_rules: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """
+        Evaluates candidate setup against BOTH active Loss-Avoidance rules and
+        Win-Focus rules (Pair + Timeframe + Session + Indicator Condition).
+        Returns: {
+          "blocked_rule": Optional[Dict],
+          "confidence": int,
+          "win_boost": int,
+          "loss_penalty": int,
+          "notes": List[str],
+        }
+        """
+        utc_hour = datetime.now(timezone.utc).hour
+        current_session = self.classify_utc_session(utc_hour)
+        strategy_short = STRATEGY_REVERSE_MAP.get(strategy_name, "MTF_3TF")
+        win_boost = 0
+        loss_penalty = 0
+        blocked_rule: Optional[Dict[str, Any]] = None
+        notes: List[str] = []
+
+        # 1. WIN-FOCUS ENGINE: Boost confidence/priority when a winning setup repeats
+        for rule in active_rules:
+            if str(rule.get("result", "")).upper() != "WIN":
+                continue
+            sig = str(rule.get("mistake_signature", ""))
+            # Respect pause toggle if explicitly set on WIN_FOCUS rules; legacy WIN rows also help
+            is_armed = bool(rule.get("is_active_rule", False)) or ("WINNING_EDGE" in sig)
+            if not is_armed:
+                continue
+
+            rule_sym = str(rule.get("symbol", ""))
+            rule_side = str(rule.get("side", ""))
+            rule_strat = str(rule.get("strategy_used", ""))
+            if rule_sym != symbol or rule_side != direction:
+                continue
+
+            step_boost = 3
+            if rule_strat and rule_strat == strategy_name:
+                step_boost += 2
+            elif strategy_short in sig:
+                step_boost += 2
+            if current_session in sig:
+                step_boost += 2
+            if f":{timeframe}:" in sig:
+                step_boost += 1
+            win_boost = min(8, max(win_boost, step_boost))
+
+        if win_boost > 0:
+            notes.append(f"MK Win-Focus +{win_boost}% ({symbol} {direction} {timeframe} {current_session})")
+
+        # 2. LOSS-AVOIDANCE ENGINE: Block matching losing indicator/session conditions,
+        #    or penalize same pair/session/strategy repeat losses
+        for rule in active_rules:
+            if str(rule.get("result", "")).upper() != "LOSS":
+                continue
+            if not bool(rule.get("is_active_rule", False)):
+                continue
+
+            sig = str(rule.get("mistake_signature", ""))
+            rule_sym = str(rule.get("symbol", ""))
+            rule_side = str(rule.get("side", ""))
+            rule_strat = str(rule.get("strategy_used", ""))
+            symbol_matches = rule_sym == symbol or sig.startswith("GLOBAL:")
+            if not symbol_matches:
+                continue
+
+            # Exact Loss Indicator / Session Blockers
+            if "COUNTER_TREND_WEAK_RSI" in sig and rule_side == direction:
+                counter_buy = direction == "BUY" and (ema20 < ema50 or rsi14 < 45.0 or rsi14 > 69.0)
+                counter_sell = direction == "SELL" and (ema20 > ema50 or rsi14 > 55.0 or rsi14 < 31.0)
+                if counter_buy or counter_sell:
+                    blocked_rule = rule
+                    break
+
+            if "OVEREXTENDED_BB_CHASE" in sig and rule_side == direction:
+                if "Bollinger" in strategy_name and (
+                    (direction == "BUY" and rsi14 > 66.0) or (direction == "SELL" and rsi14 < 34.0)
+                ):
+                    blocked_rule = rule
+                    break
+
+            if "DEAD_ZONE_SESSION_TRAP" in sig and (utc_hour >= 21 or utc_hour <= 1):
+                blocked_rule = rule
+                break
+
+            if "LOW_CONFLUENCE_RANGE" in sig and confluence_count < 5:
+                blocked_rule = rule
+                break
+
+            # Exact Pair + Side + Timeframe + Session + Strategy repeat loss blocker
+            if (
+                rule_side == direction
+                and current_session in sig
+                and f":{timeframe}:" in sig
+                and (rule_strat == strategy_name or strategy_short in sig)
+                and base_confidence < 88
+            ):
+                blocked_rule = rule
+                break
+
+            # Soft penalty when same pair + direction + session had an active loss
+            if rule_side == direction and (current_session in sig or f":{timeframe}:" in sig):
+                loss_penalty = max(loss_penalty, 8)
+
+        if loss_penalty > 0 and blocked_rule is None:
+            notes.append(f"MK Loss-Caution -{loss_penalty}% ({symbol} {direction} {current_session})")
+
+        adjusted_confidence = min(99, max(40, int(base_confidence) + win_boost - loss_penalty))
+        return {
+            "blocked_rule": blocked_rule,
+            "confidence": adjusted_confidence,
+            "win_boost": win_boost,
+            "loss_penalty": loss_penalty,
+            "notes": notes,
+        }
 
     def check_mk_mentality_blocker(
         self,
@@ -549,48 +744,37 @@ class ExnessMT5Worker:
         strategy_name: str,
         active_rules: List[Dict[str, Any]],
     ) -> Optional[Dict[str, Any]]:
-        utc_hour = datetime.now(timezone.utc).hour
-        for rule in active_rules:
-            sig = str(rule.get("mistake_signature", ""))
-            rule_sym = str(rule.get("symbol", ""))
-            rule_side = str(rule.get("side", ""))
-            symbol_matches = rule_sym == symbol or sig.startswith("GLOBAL:")
-            if not symbol_matches:
-                continue
-
-            if "COUNTER_TREND_WEAK_RSI" in sig and rule_side == direction:
-                counter_buy = direction == "BUY" and (ema20 < ema50 or rsi14 < 45.0 or rsi14 > 69.0)
-                counter_sell = direction == "SELL" and (ema20 > ema50 or rsi14 > 55.0 or rsi14 < 31.0)
-                if counter_buy or counter_sell:
-                    return rule
-
-            if "OVEREXTENDED_BB_CHASE" in sig and rule_side == direction:
-                if "Bollinger" in strategy_name and (
-                    (direction == "BUY" and rsi14 > 66.0) or (direction == "SELL" and rsi14 < 34.0)
-                ):
-                    return rule
-
-            if "DEAD_ZONE_SESSION_TRAP" in sig and utc_hour in (21, 22, 23):
-                return rule
-
-            if "LOW_CONFLUENCE_RANGE" in sig and confluence_count < 3:
-                return rule
-
-        return None
+        eval_res = self.evaluate_mk_mentality_setup(
+            symbol=symbol,
+            direction=direction,
+            timeframe="15m",
+            rsi14=rsi14,
+            ema20=ema20,
+            ema50=ema50,
+            confluence_count=confluence_count,
+            strategy_name=strategy_name,
+            base_confidence=MIN_SIGNAL_CONFIDENCE,
+            active_rules=active_rules,
+        )
+        return eval_res["blocked_rule"]
 
     def build_mk_post_mortem(self, closed_row: Dict[str, Any]) -> Dict[str, Any]:
         symbol = str(closed_row["symbol"])
         side = str(closed_row["side"])
-        strategy = str(closed_row.get("strategy_used") or "Multi-Timeframe Confluence (H1 + M15)")
+        strategy = str(closed_row.get("strategy_used") or "Multi-Timeframe Confluence (H1 + M15 + M5)")
+        short_code = STRATEGY_REVERSE_MAP.get(strategy, "MTF_3TF")
+        timeframe = self.extract_timeframe_from_context(str(closed_row.get("close_reason") or ""))
         pnl = float(closed_row.get("pnl_usd", 0.0))
         is_win = pnl >= 0.0
         result_label = "WIN" if is_win else "LOSS"
 
         try:
-            closed_dt = datetime.fromisoformat(str(closed_row["closed_at"]).replace("Z", "+00:00"))
-            closed_hour = closed_dt.hour
+            ref_ts = str(closed_row.get("opened_at") or closed_row["closed_at"]).replace("Z", "+00:00")
+            trade_dt = datetime.fromisoformat(ref_ts)
+            trade_hour = trade_dt.hour
         except Exception:
-            closed_hour = 12
+            trade_hour = 12
+        session = self.classify_utc_session(trade_hour)
 
         if is_win:
             return {
@@ -601,44 +785,49 @@ class ExnessMT5Worker:
                 "result": result_label,
                 "pnl": pnl,
                 "reason_why": (
-                    f"{symbol} {side} closed in profit (+${pnl:.2f}) via {strategy}. "
-                    f"H1 trend structure and M15 momentum remained aligned to target."
+                    f"[WIN PLAYBOOK | {symbol} {side} | {timeframe} | {session}] Closed +${pnl:.2f} via {strategy}. "
+                    f"EMA20/50/200 trend & RSI momentum aligned cleanly into 1:2 RR target."
                 ),
                 "future_rule": (
-                    f"Continue prioritizing >=3/4 confluence {side} setups on {symbol} with strict 1:2 RR."
+                    f"Focus & boost confidence (+3% to +8%) on repeating {symbol} {side} ({timeframe}, {session}) "
+                    f"setups triggered by {strategy} with >=5/8 confluence."
                 ),
-                "mistake_signature": f"{symbol}:{side}:WINNING_EDGE_REINFORCED",
-                "is_active_rule": False,
+                "mistake_signature": f"WIN_FOCUS:{symbol}:{side}:{timeframe}:{session}:{short_code}",
+                "is_active_rule": True,
             }
 
-        if closed_hour in (21, 22, 23):
+        if trade_hour >= 21 or trade_hour <= 1:
             sig_code = "DEAD_ZONE_SESSION_TRAP"
+            cond_desc = "Thin rollover liquidity (21:00-01:59 UTC) spread/wick trap"
             reason = (
-                f"{symbol} {side} lost -${abs(pnl):.2f} during thin rollover liquidity "
-                f"(21:00–23:59 UTC), causing spread/wick stop-out before follow-through."
+                f"[{symbol} {side} | {timeframe} | {session}] Lost -${abs(pnl):.2f} on {strategy}. "
+                f"Condition: {cond_desc} caused stop-out before follow-through."
             )
-            future = f"Block new {symbol} entries during 21:00–23:59 UTC dead-zone rollover."
+            future = f"Block {symbol} {side} entries ({timeframe}) during {session} dead-zone rollover."
         elif "Bollinger" in strategy:
             sig_code = "OVEREXTENDED_BB_CHASE"
+            cond_desc = "RSI-14 exhausted (>66 BUY / <34 SELL) on outer Bollinger expansion"
             reason = (
-                f"{symbol} {side} lost -${abs(pnl):.2f} chasing an overextended Bollinger band "
-                f"expansion that mean-reverted into Stop-Loss."
+                f"[{symbol} {side} | {timeframe} | {session}] Lost -${abs(pnl):.2f} chasing {strategy}. "
+                f"Condition: {cond_desc} snapped back into SL."
             )
-            future = f"Block {symbol} {side} Bollinger breakouts when RSI-14 is already exhausted (>66 BUY / <34 SELL)."
+            future = f"Block {symbol} {side} ({timeframe}, {session}) Bollinger breakouts when RSI-14 is exhausted (>66 BUY / <34 SELL)."
         elif "EMA 20/50" in strategy:
             sig_code = "COUNTER_TREND_WEAK_RSI"
+            cond_desc = "EMA20/50 slope conflict or weak RSI-14 (<45 BUY / >55 SELL)"
             reason = (
-                f"{symbol} {side} lost -${abs(pnl):.2f} entering on weak RSI / counter-trend pullback "
-                f"without institutional H1 follow-through."
+                f"[{symbol} {side} | {timeframe} | {session}] Lost -${abs(pnl):.2f} on {strategy}. "
+                f"Condition: {cond_desc} lacked H1 trend confirmation."
             )
-            future = f"Block {symbol} {side} entries when EMA20/50 slope conflicts or RSI-14 lacks clean trend momentum."
+            future = f"Block {symbol} {side} ({timeframe}, {session}) when EMA20/50 conflicts or RSI-14 is weak (<45 BUY / >55 SELL)."
         else:
             sig_code = "COUNTER_TREND_WEAK_RSI"
+            cond_desc = "Weak RSI-14 / EMA20-50 divergence fakeout"
             reason = (
-                f"{symbol} {side} stopped out (-${abs(pnl):.2f}) on {strategy} after M15 liquidity fakeout "
-                f"against weak RSI confirmation."
+                f"[{symbol} {side} | {timeframe} | {session}] Stopped out (-${abs(pnl):.2f}) on {strategy}. "
+                f"Condition: {cond_desc} failed follow-through."
             )
-            future = f"Block {symbol} {side} setups when EMA20/50 alignment weakens or RSI-14 diverges."
+            future = f"Block/penalize {symbol} {side} ({timeframe}, {session}) on {strategy} when EMA20/50 or RSI-14 weakens."
 
         return {
             "trade_id": int(closed_row["ticket"]),
@@ -649,7 +838,7 @@ class ExnessMT5Worker:
             "pnl": pnl,
             "reason_why": reason,
             "future_rule": future,
-            "mistake_signature": f"{symbol}:{side}:{sig_code}",
+            "mistake_signature": f"{symbol}:{side}:{timeframe}:{session}:{sig_code}",
             "is_active_rule": True,
         }
 
@@ -1021,16 +1210,23 @@ class ExnessMT5Worker:
                 + " + ".join(f"{v[1]}({v[3]}%)" for v in aligned)
             )
 
-            matched_mk = self.check_mk_mentality_blocker(
+            mk_eval = self.evaluate_mk_mentality_setup(
                 symbol=base_sym,
                 direction=direction,
+                timeframe="15m",
                 rsi14=rsi14,
                 ema20=ema20,
                 ema50=ema50,
                 confluence_count=confluence_count,
                 strategy_name=winner_name,
+                base_confidence=confidence,
                 active_rules=active_mk_rules,
             )
+            confidence = int(mk_eval["confidence"])
+            if mk_eval["notes"]:
+                rationale = f"{rationale} | " + " | ".join(mk_eval["notes"])
+
+            matched_mk = mk_eval["blocked_rule"]
             signal_status = "PENDING"
             if matched_mk is not None:
                 signal_status = "FILTERED"
@@ -1042,6 +1238,8 @@ class ExnessMT5Worker:
                     {"symbol": base_sym, "direction": direction, "mistake_signature": sig_tag},
                     source="MK_MENTALITY",
                 )
+            elif confidence < MIN_SIGNAL_CONFIDENCE:
+                signal_status = "SKIPPED"
 
             generated_rows.append(
                 {
@@ -1216,21 +1414,23 @@ class ExnessMT5Worker:
             confluence = int(sig.get("confluence_count") or MIN_CONFLUENCE_COUNT)
             strategy_name, strategy_code = extract_strategy_from_signal(sig)
 
-            if direction not in ("BUY", "SELL") or confidence < MIN_SIGNAL_CONFIDENCE or confluence < MIN_CONFLUENCE_COUNT:
-                _queue_sig_update(sig_id, {"status": "SKIPPED"})
-                continue
+            timeframe = str(sig.get("timeframe") or "15m")
 
-            # Self-Learning Pre-Execution Gate: Check Mk Mentality Active Mistake Rules
-            matched_mk = self.check_mk_mentality_blocker(
+            # Self-Learning Pre-Execution Gate: Evaluate both Win-Focus & Loss-Avoidance rules
+            mk_eval = self.evaluate_mk_mentality_setup(
                 symbol=base_symbol,
                 direction=direction,
+                timeframe=timeframe,
                 rsi14=float(sig.get("rsi_14") or 50.0),
                 ema20=float(sig.get("ema_20") or 0.0),
                 ema50=float(sig.get("ema_50") or 0.0),
                 confluence_count=confluence,
                 strategy_name=strategy_name,
+                base_confidence=confidence,
                 active_rules=active_mk_rules,
             )
+            confidence = int(mk_eval["confidence"])
+            matched_mk = mk_eval["blocked_rule"]
             if matched_mk is not None:
                 sig_tag = matched_mk.get("mistake_signature", "PAST_MISTAKE")
                 _queue_sig_update(sig_id, {"status": "FILTERED"})
@@ -1240,6 +1440,10 @@ class ExnessMT5Worker:
                     {"signal_id": sig_id, "symbol": base_symbol, "mistake_signature": sig_tag},
                     source="MK_MENTALITY",
                 )
+                continue
+
+            if direction not in ("BUY", "SELL") or confidence < MIN_SIGNAL_CONFIDENCE or confluence < MIN_CONFLUENCE_COUNT:
+                _queue_sig_update(sig_id, {"status": "SKIPPED"})
                 continue
 
             mt5_symbol = self.symbol_map.get(base_symbol)
@@ -1279,8 +1483,8 @@ class ExnessMT5Worker:
             lots = self.calculate_lot_size(mt5_symbol, equity, live_price, final_sl, risk_pct)
             order_type = mt5.ORDER_TYPE_BUY if direction == "BUY" else mt5.ORDER_TYPE_SELL
 
-            # Embed winning strategy code in MT5 order comment (max 31 chars) so closed deals retain exact Strategy Used
-            mt5_comment = f"AI|{strategy_code}|{confidence}"[:30]
+            # Embed winning strategy code & timeframe in MT5 order comment (max 30 chars)
+            mt5_comment = f"AI|{strategy_code}|{timeframe}|{confidence}"[:30]
 
             request = {
                 "action": mt5.TRADE_ACTION_DEAL,

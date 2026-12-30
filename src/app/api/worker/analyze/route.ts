@@ -4,7 +4,7 @@ import {
   ALL_EIGHT_STRATEGIES,
   runFullMarketAnalysisScan,
 } from "@/lib/marketAnalysis";
-import { matchActiveMistakeRule } from "@/lib/mkMentality";
+import { evaluateSignalWithMkMentality } from "@/lib/mkMentality";
 import {
   appendWorkerLog,
   getDashboardSnapshot,
@@ -41,27 +41,52 @@ async function handleAnalyze(req: NextRequest) {
     const scan = await runFullMarketAnalysisScan(tradeHistory);
 
     let mkBlockedCount = 0;
+    let mkWinBoostCount = 0;
     const blockedMessages: string[] = [];
 
-    // Self-Learning Filter: Check Mk Mentality active mistake-prevention rules before queueing any signal
+    // Self-Learning Filter & Win-Focus Booster: apply BOTH Loss-Avoidance and Win-Focus rules live
     const preparedSignals = (scan?.signals || []).map((s) => {
       if (!workerRunning) {
         return { ...s, status: "SKIPPED" as const };
       }
 
-      if ((s.direction === "BUY" || s.direction === "SELL") && s.status === "PENDING") {
-        const matchedMistake = matchActiveMistakeRule(s, mkLessons);
+      if (s.direction === "BUY" || s.direction === "SELL") {
+        const evalRes = evaluateSignalWithMkMentality(s, mkLessons);
+        const boostedSignal = {
+          ...s,
+          confidence_score: evalRes.adjustedConfidence,
+          rationale:
+            evalRes.notes.length > 0
+              ? `${s.rationale} | ${evalRes.notes.join(" | ")}`
+              : s.rationale,
+        };
+        if (evalRes.winBoost > 0) {
+          mkWinBoostCount += 1;
+        }
 
-        if (matchedMistake) {
+        if (evalRes.blockedRule && (s.status === "PENDING" || evalRes.adjustedConfidence >= 78)) {
           mkBlockedCount += 1;
-          const msg = `Blocked by Mk Mentality: avoiding past mistake [${matchedMistake.mistake_signature}] on ${s.symbol} ${s.direction} — ${matchedMistake.future_rule}`;
+          const msg = `Blocked by Mk Mentality: avoiding past mistake [${evalRes.blockedRule.mistake_signature}] on ${s.symbol} ${s.direction} — ${evalRes.blockedRule.future_rule}`;
           blockedMessages.push(msg);
           return {
-            ...s,
+            ...boostedSignal,
             status: "FILTERED" as const,
-            rationale: `${s.rationale} | Blocked by Mk Mentality: avoiding past mistake (${matchedMistake.mistake_signature}).`,
+            rationale: `${boostedSignal.rationale} | Blocked by Mk Mentality: avoiding past mistake (${evalRes.blockedRule.mistake_signature}).`,
           };
         }
+
+        if (boostedSignal.confidence_score < 78 && boostedSignal.status === "PENDING") {
+          return { ...boostedSignal, status: "SKIPPED" as const };
+        }
+        if (
+          boostedSignal.confidence_score >= 78 &&
+          (boostedSignal.confluence_count ?? 5) >= 5 &&
+          boostedSignal.status === "SKIPPED" &&
+          evalRes.winBoost > 0
+        ) {
+          return { ...boostedSignal, status: "PENDING" as const };
+        }
+        return boostedSignal;
       }
 
       return s;
@@ -115,6 +140,7 @@ async function handleAnalyze(req: NextRequest) {
           demoModeLocked: true,
           actionableCount: actionableAfterMk,
           mkBlockedCount,
+          mkWinBoostCount,
           winningStrategy: topSignal?.strategy_used ?? null,
           confluenceCount: topSignal?.confluence_count ?? 0,
           topLeaderboardStrategy: topLeader?.name ?? null,
@@ -134,6 +160,7 @@ async function handleAnalyze(req: NextRequest) {
       scannedTimeframes: ["5m", "15m", "1h"],
       actionableCount: actionableAfterMk,
       mkBlockedCount,
+      mkWinBoostCount,
       signals: saved,
     });
   } catch (err) {
@@ -150,6 +177,7 @@ async function handleAnalyze(req: NextRequest) {
       scannedTimeframes: ["5m", "15m", "1h"],
       actionableCount: 0,
       mkBlockedCount: 0,
+      mkWinBoostCount: 0,
       signals: [],
       error: message,
     });

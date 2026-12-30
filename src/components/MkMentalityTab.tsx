@@ -22,8 +22,8 @@ interface Props {
 }
 
 export default function MkMentalityTab({
-  lessons,
-  signals,
+  lessons = [],
+  signals = [],
   onRefresh,
   onStatusMessage,
 }: Props) {
@@ -42,27 +42,39 @@ export default function MkMentalityTab({
   );
   const [savingCustom, setSavingCustom] = useState(false);
 
+  const safeLessons = useMemo(() => (Array.isArray(lessons) ? lessons : []), [lessons]);
+  const safeSignals = useMemo(() => (Array.isArray(signals) ? signals : []), [signals]);
+
   const lossLessons = useMemo(
-    () => lessons.filter((l) => l.result === "LOSS"),
-    [lessons]
+    () => safeLessons.filter((l) => l?.result === "LOSS"),
+    [safeLessons]
   );
   const activeRules = useMemo(
-    () => lessons.filter((l) => l.result === "LOSS" && l.is_active_rule),
-    [lessons]
+    () => safeLessons.filter((l) => l?.result === "LOSS" && l?.is_active_rule),
+    [safeLessons]
   );
   const winLessons = useMemo(
-    () => lessons.filter((l) => l.result === "WIN"),
-    [lessons]
+    () => safeLessons.filter((l) => l?.result === "WIN"),
+    [safeLessons]
+  );
+  const activeWinPlaybooks = useMemo(
+    () =>
+      winLessons.filter(
+        (l) =>
+          Boolean(l?.is_active_rule) ||
+          String(l?.mistake_signature || "").includes("WINNING_EDGE")
+      ),
+    [winLessons]
   );
   const blockedSignalsCount = useMemo(
-    () => signals.filter((s) => s.status === "FILTERED").length,
-    [signals]
+    () => safeSignals.filter((s) => s?.status === "FILTERED").length,
+    [safeSignals]
   );
 
   const filteredJournal = useMemo(() => {
-    if (filterResult === "ALL") return lessons;
-    return lessons.filter((l) => l.result === filterResult);
-  }, [lessons, filterResult]);
+    if (filterResult === "ALL") return safeLessons;
+    return safeLessons.filter((l) => l?.result === filterResult);
+  }, [safeLessons, filterResult]);
 
   async function handleToggleRule(lesson: MkMentalityLesson) {
     setTogglingId(lesson.id);
@@ -176,14 +188,14 @@ export default function MkMentalityTab({
 
           <div className="bg-[#080c15]/90 border border-emerald-500/30 rounded-xl p-3.5">
             <div className="text-[11px] text-emerald-300 flex items-center justify-between">
-              <span>Winning Playbooks</span>
+              <span>Active Win-Focus Rules</span>
               <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
             </div>
             <div className="text-2xl font-bold text-emerald-400 mt-1 font-mono">
-              {winLessons.length}
+              {activeWinPlaybooks.length}
             </div>
             <div className="text-[11px] text-slate-400 mt-0.5">
-              Reinforced high-confluence setups
+              Out of {winLessons.length} winning setup(s) boosting live scans
             </div>
           </div>
 
@@ -294,13 +306,13 @@ export default function MkMentalityTab({
         )}
       </div>
 
-      {/* SECTION 1: Active Mistake-Prevention Rules */}
+      {/* SECTION 1: Active Loss-Avoidance Rules */}
       <div className="bg-[#0d121d] border border-rose-500/25 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-rose-400" />
             <h3 className="text-sm font-bold text-white">
-              Active Mistake-Prevention Rules (Live Bot Shield)
+              Active Loss-Avoidance Rules (Live Bot Shield)
             </h3>
           </div>
           <span className="text-xs px-2.5 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono">
@@ -310,7 +322,7 @@ export default function MkMentalityTab({
 
         {lossLessons.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl">
-            No loss post-mortems recorded yet — as soon as any trade closes in red, Mk Mentality extracts its signature and arms an automatic shield here.
+            No loss post-mortems recorded yet — as soon as any trade closes in red, Mk Mentality extracts its pair, timeframe, session, and indicator condition and arms an automatic shield here.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -334,7 +346,7 @@ export default function MkMentalityTab({
                       </span>
                       {rule.pnl !== 0 && (
                         <span className="text-xs font-mono text-rose-400 font-semibold">
-                          (${rule.pnl.toFixed(2)})
+                          (${Number(rule.pnl ?? 0).toFixed(2)})
                         </span>
                       )}
                     </div>
@@ -369,7 +381,85 @@ export default function MkMentalityTab({
         )}
       </div>
 
-      {/* SECTION 2: Trade-by-Trade AI Post-Mortem Journal */}
+      {/* SECTION 2: Active Win-Focus Playbooks (Confidence & Priority Boosters) */}
+      <div className="bg-[#0d121d] border border-emerald-500/25 rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="w-4 h-4 text-emerald-400" />
+            <h3 className="text-sm font-bold text-white">
+              Active Win-Focus Rules (Confidence &amp; Priority Boosters)
+            </h3>
+          </div>
+          <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono">
+            {activeWinPlaybooks.length} Boosting / {winLessons.length} Winning Setups
+          </span>
+        </div>
+
+        {winLessons.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl">
+            No winning playbooks recorded yet — as soon as a trade closes in profit, Mk Mentality saves its pair, timeframe, session, and strategy here to boost future high-probability matches.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {winLessons.map((playbook) => {
+              const boosting =
+                Boolean(playbook.is_active_rule) ||
+                String(playbook.mistake_signature || "").includes("WINNING_EDGE");
+              return (
+                <div
+                  key={playbook.id}
+                  className={`rounded-xl p-4 border transition ${
+                    boosting
+                      ? "bg-emerald-950/20 border-emerald-500/40"
+                      : "bg-[#080c14] border-slate-800 opacity-70"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[11px] font-bold">
+                          {playbook.mistake_signature || "WIN_FOCUS"}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-300">
+                          {playbook.symbol} • {playbook.side}
+                        </span>
+                        <span className="text-xs font-mono text-emerald-400 font-semibold">
+                          (+${Math.abs(Number(playbook.pnl ?? 0)).toFixed(2)})
+                        </span>
+                      </div>
+                      <p className="text-xs text-white font-semibold mt-2">
+                        Focus Rule: {playbook.future_rule}
+                      </p>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Learned from Ticket #{Math.abs(playbook.trade_id)} ({playbook.strategy_used}):{" "}
+                        {playbook.reason_why}
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={() => handleToggleRule(playbook)}
+                      disabled={togglingId === playbook.id}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border transition shrink-0 ${
+                        playbook.is_active_rule
+                          ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/30"
+                          : "bg-slate-800 border-slate-700 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {togglingId === playbook.id
+                        ? "..."
+                        : playbook.is_active_rule
+                        ? "BOOSTING"
+                        : "PAUSED"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* SECTION 3: Trade-by-Trade AI Post-Mortem Journal */}
       <div className="bg-[#0d121d] border border-slate-800 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex items-center gap-2">
