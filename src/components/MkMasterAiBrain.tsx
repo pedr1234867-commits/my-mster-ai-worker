@@ -20,6 +20,7 @@ import type {
 } from "@/types/system";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import MemoryAiResearchPanel from "@/components/MemoryAiResearchPanel";
+import MarketResearchAiPanel from "@/components/MarketResearchAiPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -116,6 +117,15 @@ const NEURAL_PATHS: Array<{
     dur: "4.3s",
     delay: "0.7s",
   },
+  // Direct Memory AI <-> Market Research AI neural bridge
+  {
+    id: "p13",
+    d: "M 48 92 C 24 145, 26 185, 52 232",
+    stroke: "#22d3ee",
+    particleColor: "#34d399",
+    dur: "3.2s",
+    delay: "0.4s",
+  },
   {
     id: "p11",
     d: "M 200 165 Q 290 150 352 92",
@@ -150,7 +160,7 @@ const CORTICAL_NODES: Array<{
   { cx: 250, cy: 155, r: 4, color: "#34d399" },
   // Outer satellite module anchors
   { cx: 48, cy: 92, r: 5.5, color: "#34d399", label: "Memory AI (LIVE)" },
-  { cx: 52, cy: 232, r: 4.5, color: "#22d3ee", label: "Research AI" },
+  { cx: 52, cy: 232, r: 5.5, color: "#22d3ee", label: "Research AI (LIVE)" },
   { cx: 352, cy: 92, r: 4.5, color: "#fbbf24", label: "Critic AI" },
   { cx: 348, cy: 232, r: 4.5, color: "#22d3ee", label: "AI Council" },
 ];
@@ -388,7 +398,8 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
               {/* Animated Interconnected Neural Pathways & Moving Signal Particles */}
               {NEURAL_PATHS.map((np) => {
-                const isMemoryConduit = np.id === "p9";
+                const isActiveConduit =
+                  np.id === "p9" || np.id === "p10" || np.id === "p13";
                 return (
                   <g key={np.id}>
                     <path
@@ -396,13 +407,13 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                       d={np.d}
                       fill="none"
                       stroke={np.stroke}
-                      strokeWidth={isMemoryConduit ? "2.4" : "1.35"}
-                      strokeOpacity={isMemoryConduit ? "0.85" : "0.42"}
+                      strokeWidth={isActiveConduit ? "2.3" : "1.35"}
+                      strokeOpacity={isActiveConduit ? "0.85" : "0.42"}
                       strokeLinecap="round"
-                      filter={isMemoryConduit ? "url(#neonGlow)" : undefined}
+                      filter={isActiveConduit ? "url(#neonGlow)" : undefined}
                     />
                     <circle
-                      r={isMemoryConduit ? "3.2" : "2.6"}
+                      r={isActiveConduit ? "3.2" : "2.6"}
                       fill={np.particleColor}
                       filter="url(#neonGlow)"
                     >
@@ -414,9 +425,9 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                         <mpath href={`#${np.id}`} />
                       </animateMotion>
                     </circle>
-                    {isMemoryConduit && (
-                      <circle r="2.6" fill="#22d3ee" filter="url(#neonGlow)">
-                        <animateMotion dur="2.2s" begin="1.0s" repeatCount="indefinite">
+                    {isActiveConduit && (
+                      <circle r="2.6" fill="#fbbf24" filter="url(#neonGlow)">
+                        <animateMotion dur="2.3s" begin="1.0s" repeatCount="indefinite">
                           <mpath href={`#${np.id}`} />
                         </animateMotion>
                       </circle>
@@ -745,7 +756,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            2 Active Read-Only Modules (Master Brain + Memory AI) · 6 Upcoming Modules Clearly Labeled
+            3 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI) · 5 Upcoming Modules Clearly Labeled
           </span>
         </div>
 
@@ -753,12 +764,15 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
           {(overview?.moduleSlots || MASTER_BRAIN_MODULE_SLOTS).map((slot) => {
             const isActive = slot.status === "ACTIVE_READ_ONLY";
             const isMemoryAi = slot.id === "MEMORY_AI";
+            const isMarketResearchAi = slot.id === "MARKET_RESEARCH_AI";
             return (
               <div
                 key={slot.id}
                 className={`rounded-xl p-3 border transition ${
                   isMemoryAi
                     ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
+                    : isMarketResearchAi
+                    ? "bg-cyan-500/10 border-cyan-400/50 shadow-lg shadow-cyan-500/10"
                     : isActive
                     ? "bg-amber-400/10 border-amber-400/40"
                     : "bg-[#070b16]/85 border-slate-800/90"
@@ -770,12 +784,16 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   </span>
                   <span
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-extrabold ${
-                      isActive
+                      isMarketResearchAi
+                        ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+                        : isActive
                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                         : "bg-slate-800 text-cyan-300 border border-slate-700"
                     }`}
                   >
-                    {isMemoryAi
+                    {isMarketResearchAi
+                      ? "ACTIVE · PHASE 4"
+                      : isMemoryAi
                       ? "ACTIVE · PHASE 3"
                       : isActive
                       ? "ACTIVE · PHASE 2"
@@ -796,6 +814,9 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
       {/* PHASE 3: ADVANCED MEMORY AI RESEARCH PANEL (Connected Read-Only to Master Brain) */}
       <MemoryAiResearchPanel selectedSymbol={selectedSymbol} />
+
+      {/* PHASE 4: MARKET RESEARCH AI PANEL (Connected Read-Only to Master Brain & Memory AI) */}
+      <MarketResearchAiPanel selectedSymbol={selectedSymbol} />
     </section>
   );
 }

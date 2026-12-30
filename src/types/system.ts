@@ -712,6 +712,16 @@ export interface MasterBrainOverview {
     uncertainHypothesesCount: number;
     retrievalLatencyMs: number;
   };
+  marketResearchSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    analyzedExperiences: number;
+    evidenceCoveragePct: number;
+    dominantRegime: MarketRegimeType;
+    regimeCounts: Record<MarketRegimeType, number>;
+    dataQualityIssuesCount: number;
+    profitLockUnreachablePct: number;
+    retrievalLatencyMs: number;
+  };
 }
 
 // ============================================================================
@@ -838,5 +848,188 @@ export interface MemoryAiResearchReport {
   qualityAudit: MemoryQualityAuditReport;
   reliabilitySummary: MemoryReliabilitySummary;
 }
+
+// ============================================================================
+// PHASE 4 — MARKET RESEARCH AI (Read-Only Historical Market Research Engine)
+// ============================================================================
+
+export type MarketRegimeType = "TRENDING" | "RANGING" | "VOLATILE" | "UNCERTAIN";
+
+export type MarketVolatilityTier = "LOW" | "NORMAL" | "HIGH" | "UNKNOWN";
+
+export interface MarketResearchExperienceSample {
+  tradeTicket: number;
+  symbol: string;
+  side: "BUY" | "SELL";
+  outcome: "WIN" | "LOSS" | "BREAKEVEN";
+  pnlUsd: number;
+  risk1RUsd: number;
+  plannedTp2RUsd: number;
+  rMultiple: number;
+  durationMinutes: number;
+  sessionTag: string;
+  strategyName: string;
+  timeframe: string;
+  closeReason: string;
+  regime: MarketRegimeType;
+  volatilityTier: MarketVolatilityTier;
+  slDistancePct: number | null;
+  atrValue: number | null;
+  rsi14: number | null;
+  emaAlignment: "BULLISH_STACK" | "BEARISH_STACK" | "MIXED" | "MISSING";
+  directionVsEma: "ALIGNED" | "COUNTER_TREND" | "NEUTRAL" | "UNVERIFIABLE";
+  evidence: MemoryEvidenceLink;
+  epistemicTags: {
+    rawMetrics: "VERIFIED_FACT";
+    regimeClassification: "AI_INTERPRETATION";
+    historicalSensitivity: "UNCERTAIN_HYPOTHESIS";
+  };
+}
+
+export interface MarketRegimeSummary {
+  regime: MarketRegimeType;
+  count: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  avgDurationMinutes: number;
+  avgRMultiple: number;
+  lowSampleWarning: boolean;
+  sampleTickets: number[];
+  epistemicTag: "AI_INTERPRETATION" | "UNCERTAIN_HYPOTHESIS";
+}
+
+export interface MarketSessionVolatilityBucket {
+  sessionTag: string;
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  avgSlDistancePct: number | null;
+  avgDurationMinutes: number;
+  volatilityDistribution: Record<MarketVolatilityTier, number>;
+  epistemicTag: "VERIFIED_FACT";
+}
+
+export interface MarketConditionComparisonRow {
+  comparisonKey: string;
+  symbol: string;
+  regime: MarketRegimeType;
+  sessionTag: string;
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  netPnlUsd: number;
+  storedActiveRulesCount: number;
+  conditionNote: string;
+  epistemicTag: "AI_INTERPRETATION" | "UNCERTAIN_HYPOTHESIS";
+}
+
+export interface PullbackReversalAnalysis {
+  tpHitCount: number;
+  tpHitNetPnlUsd: number;
+  trailedSlWinCount: number;
+  trailedSlWinNetPnlUsd: number;
+  slHitLossCount: number;
+  slHitLossNetPnlUsd: number;
+  circuitBreakerCount: number;
+  circuitBreakerNetPnlUsd: number;
+  observedSlSlippageEvents: Array<{
+    ticket: number;
+    symbol: string;
+    slippageUsd: number;
+  }>;
+  avgWinDurationMin: number;
+  avgLossDurationMin: number;
+  intraTradeMfeAvailable: false;
+  uncertaintyNote: string;
+}
+
+export interface ProfitProtectionOfflineScenario {
+  scenarioId: string;
+  title: string;
+  assumption: string;
+  slippageAssumption: string;
+  actualBaselineUsd: number;
+  currentFixed10Usd50PctUsd: number;
+  breakEvenAt1RUsd: number;
+  rTrail50PctAt1RUsd: number;
+  epistemicTag: "UNCERTAIN_HYPOTHESIS";
+}
+
+export interface ProfitProtectionOfflineResearch {
+  descriptiveDisclaimer: string;
+  currentPolicyObserved: {
+    activationThresholdUsd: number;
+    lockRatio: number;
+    totalTrades: number;
+    reachableTpAtOrAbove10Count: number;
+    unreachableTpBelow10Count: number;
+    unreachablePct: number;
+    bySymbol: Array<{
+      symbol: string;
+      total: number;
+      reachable: number;
+      avgRisk1RUsd: number;
+      avgPlannedTp2RUsd: number;
+    }>;
+  };
+  offlineScenarios: ProfitProtectionOfflineScenario[];
+}
+
+export interface MarketResearchDataQualityIssue {
+  issueId: string;
+  severity: "INFO" | "WARN";
+  category:
+    | "INCOMPLETE_DATA"
+    | "CONFLICTING_EVIDENCE"
+    | "UNRELIABLE_SAMPLE"
+    | "UNOBSERVED_TICK_PATH";
+  title: string;
+  detail: string;
+  affectedTickets: number[];
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface MarketResearchQuery {
+  symbol?: string;
+  regime?: MarketRegimeType;
+  sessionTag?: string;
+  limit?: number;
+}
+
+export interface MarketResearchReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_RESEARCH";
+  demoModeLocked: boolean;
+  databaseConnected: boolean;
+  researchDisclaimer: string;
+  query: MarketResearchQuery;
+  totalAnalyzedExperiences: number;
+  evidenceCoveragePct: number;
+  regimeSummaries: MarketRegimeSummary[];
+  sessionVolatility: MarketSessionVolatilityBucket[];
+  conditionComparisons: MarketConditionComparisonRow[];
+  pullbackReversal: PullbackReversalAnalysis;
+  profitProtectionResearch: ProfitProtectionOfflineResearch;
+  dataQuality: {
+    incompleteCount: number;
+    conflictingCount: number;
+    unreliableCount: number;
+    issues: MarketResearchDataQualityIssue[];
+  };
+  reliabilitySummary: {
+    verifiedFactsCount: number;
+    aiInterpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+  samples: MarketResearchExperienceSample[];
+}
+
 
 

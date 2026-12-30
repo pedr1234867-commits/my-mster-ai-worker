@@ -4,6 +4,7 @@ import {
   retrieveRelevantMemories,
 } from "@/lib/cognitiveMemory";
 import { runMemoryAiResearch } from "@/lib/memoryAi";
+import { runMarketResearchAi } from "@/lib/marketResearchAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   MasterBrainOverview,
@@ -60,14 +61,16 @@ export async function getMasterBrainOverview(
 ): Promise<MasterBrainOverview> {
   const startedAt = Date.now();
 
-  const [health, allMemory, briefing, memoryAiReport] = await Promise.all([
-    getMemoryHealthReport(),
-    retrieveRelevantMemories({ limit: 200 }),
-    symbolFilter && symbolFilter !== "ALL"
-      ? runReadOnlyResearchBriefing(symbolFilter)
-      : Promise.resolve(null),
-    runMemoryAiResearch({ symbol: symbolFilter, limit: 50 }),
-  ]);
+  const [health, allMemory, briefing, memoryAiReport, marketResearchReport] =
+    await Promise.all([
+      getMemoryHealthReport(),
+      retrieveRelevantMemories({ limit: 200 }),
+      symbolFilter && symbolFilter !== "ALL"
+        ? runReadOnlyResearchBriefing(symbolFilter)
+        : Promise.resolve(null),
+      runMemoryAiResearch({ symbol: symbolFilter, limit: 50 }),
+      runMarketResearchAi({ symbol: symbolFilter, limit: 50 }),
+    ]);
 
   const effectiveBriefing: MasterBrainResearchBriefing = briefing ?? {
     queriedAt: allMemory.queriedAt,
@@ -163,6 +166,34 @@ export async function getMasterBrainOverview(
       aiInterpretationsCount: memoryAiReport.reliabilitySummary.aiInterpretationsCount,
       uncertainHypothesesCount: memoryAiReport.reliabilitySummary.uncertainHypothesesCount,
       retrievalLatencyMs: memoryAiReport.retrievalLatencyMs,
+    },
+    marketResearchSummary: {
+      status: "ACTIVE_READ_ONLY",
+      analyzedExperiences: marketResearchReport.totalAnalyzedExperiences,
+      evidenceCoveragePct: marketResearchReport.evidenceCoveragePct,
+      dominantRegime:
+        [...marketResearchReport.regimeSummaries].sort(
+          (a, b) => b.count - a.count
+        )[0]?.regime ?? "UNCERTAIN",
+      regimeCounts: {
+        TRENDING:
+          marketResearchReport.regimeSummaries.find((r) => r.regime === "TRENDING")
+            ?.count ?? 0,
+        RANGING:
+          marketResearchReport.regimeSummaries.find((r) => r.regime === "RANGING")
+            ?.count ?? 0,
+        VOLATILE:
+          marketResearchReport.regimeSummaries.find((r) => r.regime === "VOLATILE")
+            ?.count ?? 0,
+        UNCERTAIN:
+          marketResearchReport.regimeSummaries.find((r) => r.regime === "UNCERTAIN")
+            ?.count ?? 0,
+      },
+      dataQualityIssuesCount: marketResearchReport.dataQuality.issues.length,
+      profitLockUnreachablePct:
+        marketResearchReport.profitProtectionResearch.currentPolicyObserved
+          .unreachablePct,
+      retrievalLatencyMs: marketResearchReport.retrievalLatencyMs,
     },
   };
 }

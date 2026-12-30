@@ -29,11 +29,11 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
   {
     id: "MARKET_RESEARCH_AI",
     name: "Market Research AI",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 4 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future multi-timeframe market regime, volatility, and session liquidity research analyst.",
-    integrationContract: "Consumes ai_memory_experiences.market_conditions [Interface Ready]",
+      "Read-only historical market regime, volatility, session, pullback/reversal, and offline profit-protection research analyst.",
+    integrationContract: "GET /api/brain/market-research -> runMarketResearchAi()",
     accentColor: "cyan",
   },
   {
