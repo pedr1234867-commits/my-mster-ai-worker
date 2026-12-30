@@ -60,9 +60,9 @@ except ImportError:
 from supabase import Client, create_client
 
 # -----------------------------------------------------------------------------
-# Logging & Global Network Timeout Setup
+# Logging & Global Network Timeout Setup (60s for slow mobile hotspot links)
 # -----------------------------------------------------------------------------
-NETWORK_TIMEOUT_SECONDS = 10.0
+NETWORK_TIMEOUT_SECONDS = 60.0
 socket.setdefaulttimeout(NETWORK_TIMEOUT_SECONDS)
 
 logging.basicConfig(
