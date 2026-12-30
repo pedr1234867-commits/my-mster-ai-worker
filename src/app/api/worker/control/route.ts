@@ -11,29 +11,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "OWNER_LOCKED" }, { status: 401 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as {
-    action?: "TOGGLE_WORKER" | "EMERGENCY_CLOSE_ALL";
-    running?: boolean;
-  };
+  try {
+    const body = (await req.json().catch(() => ({}))) as {
+      action?: "TOGGLE_WORKER" | "EMERGENCY_CLOSE_ALL";
+      running?: boolean;
+    };
 
-  if (body.action === "EMERGENCY_CLOSE_ALL") {
-    const outcome = await triggerEmergencyCloseAll();
-    return NextResponse.json({
-      ok: true,
-      action: "EMERGENCY_CLOSE_ALL",
-      closedCount: outcome.closedCount,
-      control: outcome.control,
-    });
+    if (body.action === "EMERGENCY_CLOSE_ALL") {
+      const outcome = await triggerEmergencyCloseAll();
+      return NextResponse.json({
+        ok: true,
+        action: "EMERGENCY_CLOSE_ALL",
+        closedCount: outcome.closedCount,
+        control: outcome.control,
+      });
+    }
+
+    if (body.action === "TOGGLE_WORKER" && typeof body.running === "boolean") {
+      const control = await setWorkerRunningState(body.running);
+      return NextResponse.json({
+        ok: true,
+        action: "TOGGLE_WORKER",
+        control,
+      });
+    }
+
+    return NextResponse.json({ error: "Unsupported control action." }, { status: 400 });
+  } catch (err) {
+    console.error("[/api/worker/control] unexpected error:", err);
+    return NextResponse.json(
+      { ok: false, error: "Control action fell back safely without pausing worker." },
+      { status: 200 }
+    );
   }
-
-  if (body.action === "TOGGLE_WORKER" && typeof body.running === "boolean") {
-    const control = await setWorkerRunningState(body.running);
-    return NextResponse.json({
-      ok: true,
-      action: "TOGGLE_WORKER",
-      control,
-    });
-  }
-
-  return NextResponse.json({ error: "Unsupported control action." }, { status: 400 });
 }

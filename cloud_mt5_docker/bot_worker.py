@@ -59,14 +59,6 @@ except ImportError:
 
 from supabase import Client, create_client
 
-try:
-    from supabase.lib.client_options import ClientOptions
-except ImportError:
-    try:
-        from supabase.client import ClientOptions  # type: ignore
-    except ImportError:
-        ClientOptions = None  # type: ignore
-
 # -----------------------------------------------------------------------------
 # Logging & Global Network Timeout Setup
 # -----------------------------------------------------------------------------
@@ -91,11 +83,13 @@ T = TypeVar("T")
 MAGIC_NUMBER = 202605
 SYNC_INTERVAL_SECONDS = 2.0
 LOCAL_SCAN_INTERVAL_SECONDS = 60.0
-HEARTBEAT_GRACE_SECONDS = 300.0  # 5-minute (300s) grace window for network/Supabase delays
-RISK_PER_TRADE_DEFAULT = 1.0     # 1% risk per trade
-MAX_DAILY_LOSS_DEFAULT = 5.0     # 5% daily max drawdown circuit breaker
-MIN_SIGNAL_CONFIDENCE = 78       # Minimum AI confidence score to execute
-MIN_CONFLUENCE_COUNT = 5         # Mandatory >= 5/8 institutional strategies in agreement
+HEARTBEAT_GRACE_SECONDS = 300.0   # 5-minute (300s) grace window for network/Supabase delays
+PROFIT_LOCK_ACTIVATION_USD = 10.0  # Activate 50% Profit-Lock once live pos.profit >= +$10.00
+PROFIT_LOCK_RATIO = 0.50           # Lock 50% of peak profit in dollars (+$34 peak -> +$17 SL)
+RISK_PER_TRADE_DEFAULT = 1.0       # 1% risk per trade
+MAX_DAILY_LOSS_DEFAULT = 5.0       # 5% daily max drawdown circuit breaker
+MIN_SIGNAL_CONFIDENCE = 78         # Minimum AI confidence score to execute
+MIN_CONFLUENCE_COUNT = 5           # Mandatory >= 5/8 institutional strategies in agreement
 BASE_SYMBOLS = ["XAUUSD", "EURUSD", "GBPUSD", "BTCUSD"]
 EXNESS_SUFFIX_CANDIDATES = ["", "m", "c", ".a", "pro", "_i"]
 DEFAULT_HISTORY_SYNC_START_ISO = "2026-12-25T00:00:00+00:00"
@@ -284,17 +278,31 @@ class ExnessMT5Worker:
         self._mt5_initialized: bool = False
         self._consecutive_mt5_failures: int = 0
 
-    def _create_resilient_supabase_client(self, supabase_url: str, supabase_key: str) -> Client:
-        client: Client
-        if ClientOptions is not None:
-            try:
-                opts = ClientOptions(postgrest_client_timeout=NETWORK_TIMEOUT_SECONDS)
-                client = create_client(supabase_url, supabase_key, options=opts)
-            except TypeError:
-                client = create_client(supabase_url, supabase_key)
-        else:
-            client = create_client(supabase_url, supabase_key)
+        # Local Dollar-Based 50% Profit-Lock Trailing Stop tracking (never blocks on network)
+        self.peak_profit_by_ticket: Dict[int, float] = {}
+        self._profit_lock_sl_by_ticket: Dict[int, float] = {}
 
+        # Async Supabase Sync State & Queues (decouples slow internet from 2s MT5 loop)
+        self._state_lock = threading.Lock()
+        self._sync_event = threading.Event()
+        self._stop_event = threading.Event()
+        self._pending_log_queue: List[Dict[str, Any]] = []
+        self._pending_signals_insert: List[Dict[str, Any]] = []
+        self._pending_signal_updates: List[Tuple[Any, Dict[str, Any]]] = []
+        self._latest_telemetry_payload: Optional[Dict[str, Any]] = None
+        self._pending_history_payload: Optional[Dict[str, Any]] = None
+        self._cached_ctrl: Dict[str, Any] = {}
+        self._cached_mk_rules: List[Dict[str, Any]] = []
+        self._cached_priority_weights: Dict[str, float] = {
+            name: 1.0 for name in STRATEGY_CODE_MAP.values()
+        }
+        self._cached_pending_signals: List[Dict[str, Any]] = []
+        self._handled_signal_ids: set = set()
+        self._emergency_close_requested: bool = False
+        self._sync_thread: Optional[threading.Thread] = None
+
+    def _create_resilient_supabase_client(self, supabase_url: str, supabase_key: str) -> Client:
+        client: Client = create_client(supabase_url, supabase_key)
         if httpx is not None:
             try:
                 postgrest = getattr(client, "postgrest", None)
@@ -346,7 +354,7 @@ class ExnessMT5Worker:
         return default
 
     # -------------------------------------------------------------------------
-    # Supabase Logging Helper
+    # Non-Blocking Async Supabase Logging Helper
     # -------------------------------------------------------------------------
     def log_event(
         self,
@@ -360,21 +368,154 @@ class ExnessMT5Worker:
             sys.stdout.flush()
         except Exception:
             pass
-        try:
-            self._run_with_timeout(
-                "worker_logs.insert",
-                lambda: self.sb.table("worker_logs").insert(
-                    {
-                        "source": source,
-                        "level": level,
-                        "message": message,
-                        "metadata": metadata or {},
-                    }
-                ).execute(),
-                timeout_sec=NETWORK_TIMEOUT_SECONDS,
+        with self._state_lock:
+            self._pending_log_queue.append(
+                {
+                    "source": source,
+                    "level": level,
+                    "message": message,
+                    "metadata": metadata or {},
+                }
             )
+            if len(self._pending_log_queue) > 200:
+                self._pending_log_queue = self._pending_log_queue[-200:]
+        self._sync_event.set()
+
+    # -------------------------------------------------------------------------
+    # Dollar-Based 50% Profit-Lock Trailing Stop (100% Local MT5 Fast Loop)
+    # Locks 50% of peak unrealized profit once pos.profit >= +$10.00.
+    # Never moves SL backward; runs every 2s regardless of pause/network.
+    # -------------------------------------------------------------------------
+    def manage_profit_lock_trailing_stops(self) -> None:
+        if mt5 is None:
+            return
+        try:
+            positions = mt5.positions_get() or []
         except Exception as exc:
-            logger.warning(f"Failed writing worker_log to Supabase (non-fatal): {exc}")
+            logger.warning(f"Profit-Lock read positions error (non-fatal): {exc}")
+            return
+
+        active_tickets = {int(p.ticket) for p in positions}
+        for stale_ticket in list(self.peak_profit_by_ticket.keys()):
+            if stale_ticket not in active_tickets:
+                self.peak_profit_by_ticket.pop(stale_ticket, None)
+                self._profit_lock_sl_by_ticket.pop(stale_ticket, None)
+
+        for pos in positions:
+            try:
+                ticket = int(pos.ticket)
+                live_profit = float(getattr(pos, "profit", 0.0) or 0.0)
+
+                prev_peak = self.peak_profit_by_ticket.get(ticket, 0.0)
+                peak_profit = max(prev_peak, live_profit)
+                if peak_profit > prev_peak:
+                    self.peak_profit_by_ticket[ticket] = peak_profit
+
+                # Only activate once unrealized profit reaches +$10.00 or more
+                if peak_profit < PROFIT_LOCK_ACTIVATION_USD:
+                    continue
+
+                locked_profit_usd = round(peak_profit * PROFIT_LOCK_RATIO, 2)
+
+                sym_info = mt5.symbol_info(pos.symbol)
+                tick = mt5.symbol_info_tick(pos.symbol)
+                if sym_info is None or tick is None:
+                    continue
+
+                digits = int(getattr(sym_info, "digits", 5) or 5)
+                point = float(getattr(sym_info, "point", 0.0) or (10.0 ** (-digits)))
+                if point <= 0:
+                    point = 10.0 ** (-digits)
+
+                price_open = float(pos.price_open)
+                price_current = float(pos.price_current)
+                is_buy = pos.type == mt5.ORDER_TYPE_BUY
+
+                # Compute exact USD value per 1.0 price unit movement
+                tick_size = float(getattr(sym_info, "trade_tick_size", 0.0) or point)
+                tick_value = float(
+                    getattr(sym_info, "trade_tick_value_profit", 0.0)
+                    or getattr(sym_info, "trade_tick_value", 0.0)
+                    or 0.0
+                )
+                volume = float(pos.volume or 0.0)
+
+                dollars_per_unit = 0.0
+                price_delta = (price_current - price_open) if is_buy else (price_open - price_current)
+                if live_profit > 0 and price_delta > point:
+                    dollars_per_unit = live_profit / price_delta
+                elif tick_size > 0 and tick_value > 0 and volume > 0:
+                    dollars_per_unit = (tick_value / tick_size) * volume
+
+                if dollars_per_unit <= 0:
+                    continue
+
+                sl_offset = locked_profit_usd / dollars_per_unit
+                raw_target_sl = (price_open + sl_offset) if is_buy else (price_open - sl_offset)
+                target_sl = round(raw_target_sl, digits)
+
+                stops_level_pts = float(getattr(sym_info, "trade_stops_level", 0) or 0.0)
+                min_stop_dist = max(stops_level_pts * point, point * 2.0)
+                current_sl = float(pos.sl or 0.0)
+
+                if is_buy:
+                    max_allowed_sl = round(float(tick.bid) - min_stop_dist, digits)
+                    if target_sl > max_allowed_sl:
+                        target_sl = max_allowed_sl
+                    # Must remain strictly above entry price and NEVER move SL backward
+                    if target_sl <= price_open:
+                        continue
+                    if current_sl > 0.0 and target_sl <= current_sl + (point * 0.5):
+                        continue
+                else:
+                    min_allowed_sl = round(float(tick.ask) + min_stop_dist, digits)
+                    if target_sl < min_allowed_sl:
+                        target_sl = min_allowed_sl
+                    # Must remain strictly below entry price and NEVER move SL backward
+                    if target_sl >= price_open:
+                        continue
+                    if current_sl > 0.0 and target_sl >= current_sl - (point * 0.5):
+                        continue
+
+                # Avoid duplicate SL modification calls if already at this exact level
+                last_sent_sl = self._profit_lock_sl_by_ticket.get(ticket)
+                if last_sent_sl is not None:
+                    if is_buy and target_sl <= last_sent_sl + (point * 0.5):
+                        continue
+                    if not is_buy and target_sl >= last_sent_sl - (point * 0.5):
+                        continue
+
+                mod_req = {
+                    "action": mt5.TRADE_ACTION_SLTP,
+                    "symbol": pos.symbol,
+                    "position": ticket,
+                    "sl": target_sl,
+                    "tp": float(pos.tp or 0.0),
+                    "magic": MAGIC_NUMBER,
+                }
+                mod_res = mt5.order_send(mod_req)
+                if mod_res is not None and mod_res.retcode == mt5.TRADE_RETCODE_DONE:
+                    self._profit_lock_sl_by_ticket[ticket] = target_sl
+                    self.log_event(
+                        "INFO",
+                        f"PROFIT-LOCK 50% TRAILING SL #{ticket} ({pos.symbol}): "
+                        f"Peak=${peak_profit:.2f} -> Locked=${locked_profit_usd:.2f} | SL moved {current_sl} -> {target_sl}",
+                        {
+                            "ticket": ticket,
+                            "symbol": pos.symbol,
+                            "peak_profit_usd": round(peak_profit, 2),
+                            "locked_profit_usd": locked_profit_usd,
+                            "old_sl": current_sl,
+                            "new_sl": target_sl,
+                        },
+                        source="PROFIT_LOCK",
+                    )
+                else:
+                    ret = getattr(mod_res, "retcode", None)
+                    cmt = getattr(mod_res, "comment", "unknown")
+                    logger.debug(f"Profit-Lock SL modify skipped/deferred on #{ticket} ({ret}): {cmt}")
+            except Exception as pos_exc:
+                logger.warning(f"Profit-Lock error on position #{getattr(pos, 'ticket', '?')}: {pos_exc}")
 
     # -------------------------------------------------------------------------
     # Mk Mentality Self-Learning: Active Mistake Rules & Auto Post-Mortem Engine
@@ -682,8 +823,9 @@ class ExnessMT5Worker:
             pass
 
         generated_rows: List[Dict[str, Any]] = []
-        active_mk_rules = self.get_active_mk_rules()
-        priority_weights = self.get_strategy_priority_weights()
+        with self._state_lock:
+            active_mk_rules = list(self._cached_mk_rules)
+            priority_weights = dict(self._cached_priority_weights)
 
         for base_sym, mt5_sym in self.symbol_map.items():
             try:
@@ -923,31 +1065,10 @@ class ExnessMT5Worker:
             )
 
         if generated_rows:
-            inserted = self._safe_sb(
-                "signals.insert",
-                lambda: self.sb.table("signals").insert(generated_rows).execute(),
-                default=None,
-                retries=1,
-            )
-            if inserted is None:
-                # Backward-compatible insert if optional columns not yet added in Supabase
-                compat = [
-                    {k: v for k, v in row.items() if k not in ("strategy_used", "confluence_count")}
-                    for row in generated_rows
-                ]
-                self._safe_sb(
-                    "signals.insert.compat",
-                    lambda: self.sb.table("signals").insert(compat).execute(),
-                    default=None,
-                    retries=1,
-                )
-
-            self._safe_sb(
-                "worker_control.scan_ts",
-                lambda: self.sb.table("worker_control").update({"ai_last_scan_at": now_iso}).eq("id", 1).execute(),
-                default=None,
-                retries=1,
-            )
+            with self._state_lock:
+                self._pending_signals_insert.extend(generated_rows)
+                self._pending_scan_ts = now_iso
+            self._sync_event.set()
         logger.info(f"Market scan complete ({len(generated_rows)} candidate setup(s) found).")
 
     # -------------------------------------------------------------------------
@@ -1062,30 +1183,29 @@ class ExnessMT5Worker:
 
     # -------------------------------------------------------------------------
     # Execute Pending AI Signals (>=5/8 Confluence + Mk Shield + 1:2 RR SL/TP)
+    # Non-blocking: reads cached pending signals & queues status updates async.
     # -------------------------------------------------------------------------
     def process_pending_signals(self, equity: float, risk_pct: float) -> None:
-        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
-        resp = self._safe_sb(
-            "signals.select_pending",
-            lambda: (
-                self.sb.table("signals")
-                .select("*")
-                .eq("status", "PENDING")
-                .gte("created_at", cutoff)
-                .order("confidence_score", desc=True)
-                .limit(6)
-                .execute()
-            ),
-            default=None,
-            retries=1,
-        )
-        signals: List[Dict[str, Any]] = (resp.data if resp else None) or []
+        with self._state_lock:
+            signals = [
+                s for s in self._cached_pending_signals
+                if s.get("id") not in self._handled_signal_ids
+            ]
+            active_mk_rules = list(self._cached_mk_rules)
+
         if not signals:
             return
 
         open_positions = mt5.positions_get() or []
         open_symbols = {p.symbol for p in open_positions}
-        active_mk_rules = self.get_active_mk_rules()
+
+        def _queue_sig_update(sig_id: Any, payload: Dict[str, Any]) -> None:
+            with self._state_lock:
+                self._handled_signal_ids.add(sig_id)
+                if len(self._handled_signal_ids) > 500:
+                    self._handled_signal_ids = set(list(self._handled_signal_ids)[-250:])
+                self._pending_signal_updates.append((sig_id, payload))
+            self._sync_event.set()
 
         for sig in signals:
             sig_id = sig["id"]
@@ -1096,11 +1216,7 @@ class ExnessMT5Worker:
             strategy_name, strategy_code = extract_strategy_from_signal(sig)
 
             if direction not in ("BUY", "SELL") or confidence < MIN_SIGNAL_CONFIDENCE or confluence < MIN_CONFLUENCE_COUNT:
-                self._safe_sb(
-                    "signals.skip_low_conf",
-                    lambda sid=sig_id: self.sb.table("signals").update({"status": "SKIPPED"}).eq("id", sid).execute(),
-                    retries=1,
-                )
+                _queue_sig_update(sig_id, {"status": "SKIPPED"})
                 continue
 
             # Self-Learning Pre-Execution Gate: Check Mk Mentality Active Mistake Rules
@@ -1116,11 +1232,7 @@ class ExnessMT5Worker:
             )
             if matched_mk is not None:
                 sig_tag = matched_mk.get("mistake_signature", "PAST_MISTAKE")
-                self._safe_sb(
-                    "signals.filter_mk",
-                    lambda sid=sig_id: self.sb.table("signals").update({"status": "FILTERED"}).eq("id", sid).execute(),
-                    retries=1,
-                )
+                _queue_sig_update(sig_id, {"status": "FILTERED"})
                 self.log_event(
                     "WARN",
                     f"Blocked by Mk Mentality: avoiding past mistake [{sig_tag}] on {base_symbol} {direction}",
@@ -1131,19 +1243,11 @@ class ExnessMT5Worker:
 
             mt5_symbol = self.symbol_map.get(base_symbol)
             if not mt5_symbol:
-                self._safe_sb(
-                    "signals.reject_no_sym",
-                    lambda sid=sig_id: self.sb.table("signals").update({"status": "REJECTED"}).eq("id", sid).execute(),
-                    retries=1,
-                )
+                _queue_sig_update(sig_id, {"status": "REJECTED"})
                 continue
 
             if mt5_symbol in open_symbols:
-                self._safe_sb(
-                    "signals.skip_open_sym",
-                    lambda sid=sig_id: self.sb.table("signals").update({"status": "SKIPPED"}).eq("id", sid).execute(),
-                    retries=1,
-                )
+                _queue_sig_update(sig_id, {"status": "SKIPPED"})
                 continue
 
             # Re-verify Demo Lock immediately prior to order_send
@@ -1164,11 +1268,7 @@ class ExnessMT5Worker:
             sl_dist = abs(sig_entry - sig_sl)
             tp_dist = max(abs(sig_tp - sig_entry), sl_dist * 2.0)  # Enforce >= 1:2 RR
             if sl_dist <= 0:
-                self._safe_sb(
-                    "signals.reject_sl",
-                    lambda sid=sig_id: self.sb.table("signals").update({"status": "REJECTED"}).eq("id", sid).execute(),
-                    retries=1,
-                )
+                _queue_sig_update(sig_id, {"status": "REJECTED"})
                 continue
 
             digits = sym_info.digits
@@ -1198,16 +1298,13 @@ class ExnessMT5Worker:
 
             result = mt5.order_send(request)
             if result and result.retcode == mt5.TRADE_RETCODE_DONE:
-                self._safe_sb(
-                    "signals.executed",
-                    lambda sid=sig_id, order_id=result.order: self.sb.table("signals").update(
-                        {
-                            "status": "EXECUTED",
-                            "mt5_ticket": order_id,
-                            "executed_at": datetime.now(timezone.utc).isoformat(),
-                        }
-                    ).eq("id", sid).execute(),
-                    retries=2,
+                _queue_sig_update(
+                    sig_id,
+                    {
+                        "status": "EXECUTED",
+                        "mt5_ticket": result.order,
+                        "executed_at": datetime.now(timezone.utc).isoformat(),
+                    },
                 )
                 open_symbols.add(mt5_symbol)
                 self.log_event(
@@ -1222,11 +1319,7 @@ class ExnessMT5Worker:
                 )
             else:
                 comment = getattr(result, "comment", "order_send failed")
-                self._safe_sb(
-                    "signals.rejected",
-                    lambda sid=sig_id: self.sb.table("signals").update({"status": "REJECTED"}).eq("id", sid).execute(),
-                    retries=1,
-                )
+                _queue_sig_update(sig_id, {"status": "REJECTED"})
                 self.log_event("WARN", f"Order rejected on {mt5_symbol}: {comment}")
 
     # -------------------------------------------------------------------------
@@ -1244,55 +1337,38 @@ class ExnessMT5Worker:
             mt5.shutdown()
             sys.exit(1)
 
-        ctrl_resp = self._safe_sb(
-            "worker_control.select",
-            lambda: self.sb.table("worker_control").select("*").eq("id", 1).single().execute(),
-            default=None,
-            retries=1,
-        )
-        ctrl = (ctrl_resp.data if ctrl_resp else None) or {}
+        with self._state_lock:
+            ctrl = dict(self._cached_ctrl)
+            emergency_close = self._emergency_close_requested
+            if emergency_close:
+                self._emergency_close_requested = False
 
-        # Preserve last known ACTIVE/PAUSED state on transient network/Supabase timeouts;
-        # never auto-pause ai_worker_running due to heartbeat latency or connection hiccups.
-        if ctrl_resp is not None and ctrl_resp.data is not None and "ai_worker_running" in ctrl:
-            self.last_known_ai_running = bool(ctrl.get("ai_worker_running", True))
         ai_running = self.last_known_ai_running
-        emergency_close = bool(ctrl.get("emergency_close_all", False))
         risk_pct = float(ctrl.get("risk_per_trade_pct", RISK_PER_TRADE_DEFAULT))
         max_daily_loss_pct = float(ctrl.get("max_daily_loss_pct", MAX_DAILY_LOSS_DEFAULT))
 
+        # ONLY explicit Owner Emergency Kill Switch closes all open positions.
+        # Network timeouts, Supabase errors, worker pauses, or disconnects NEVER close trades.
         if emergency_close:
             self.close_all_positions("DASHBOARD_EMERGENCY_KILL")
-            self._safe_sb(
-                "worker_control.emergency_reset",
-                lambda: self.sb.table("worker_control").update(
-                    {"emergency_close_all": False, "ai_worker_running": False}
-                ).eq("id", 1).execute(),
-                retries=2,
-            )
+            with self._state_lock:
+                self._pending_emergency_reset = True
+            self._sync_event.set()
             self.last_known_ai_running = False
             ai_running = False
 
         breaker_tripped, pnl_usd, pnl_pct = self.check_daily_circuit_breaker(
             acct.equity, acct.balance, max_daily_loss_pct
         )
-        if breaker_tripped and ai_running:
-            self.close_all_positions("5PCT_DAILY_CIRCUIT_BREAKER")
-            ai_running = False
-            self._safe_sb(
-                "worker_control.breaker_trip",
-                lambda: self.sb.table("worker_control").update(
-                    {"ai_worker_running": False, "circuit_breaker_tripped": True}
-                ).eq("id", 1).execute(),
-                retries=2,
-            )
+        if breaker_tripped and not getattr(self, "_breaker_logged_date", None) == self.day_anchor_date:
+            self._breaker_logged_date = self.day_anchor_date
             self.log_event(
                 "CRITICAL",
-                f"5% DAILY MAX LOSS CIRCUIT BREAKER TRIPPED ({pnl_pct}%). Trading paused for UTC day.",
+                f"5% DAILY MAX LOSS LIMIT REACHED ({pnl_pct}%). New entries paused for UTC day; existing trades keep SL/TP + 50% Profit-Lock.",
                 {"pnl_usd": pnl_usd, "pnl_pct": pnl_pct},
             )
 
-        # Sync Live Open Positions
+        # Read Live Open Positions Locally from MT5 (zero network blocking)
         mt5_positions = mt5.positions_get() or []
         now_iso = datetime.now(timezone.utc).isoformat()
         reverse_map = {v: k for k, v in self.symbol_map.items()}
@@ -1332,7 +1408,6 @@ class ExnessMT5Worker:
             )
 
             # Keep the dedicated Mk journal synchronized with bot-managed live MT5 positions.
-            # The existing open_positions dashboard sync remains unchanged for all positions.
             if int(getattr(p, "magic", 0) or 0) == MAGIC_NUMBER:
                 strategy_used = decode_strategy_from_comment(p.comment or "")
                 comment_parts = str(p.comment or "").split("|")
@@ -1367,49 +1442,28 @@ class ExnessMT5Worker:
                     "updated_at": now_iso,
                 })
 
-        if live_rows:
-            self._safe_sb(
-                "open_positions.upsert",
-                lambda: self.sb.table("open_positions").upsert(live_rows, on_conflict="ticket").execute(),
-                retries=1,
-            )
-        if journal_open_rows:
-            self._safe_sb(
-                "mk_trading_journal.upsert_open",
-                lambda: self.sb.table("mk_trading_journal").upsert(journal_open_rows, on_conflict="position_id").execute(),
-                retries=1,
-            )
-
-        existing_resp = self._safe_sb(
-            "open_positions.select",
-            lambda: self.sb.table("open_positions").select("ticket").execute(),
-            default=None,
-            retries=1,
-        )
-        if existing_resp is not None:
-            for row in existing_resp.data or []:
-                if int(row["ticket"]) not in live_tickets:
-                    tkt = row["ticket"]
-                    self._safe_sb(
-                        "open_positions.delete_closed",
-                        lambda t=tkt: self.sb.table("open_positions").delete().eq("ticket", t).execute(),
-                        retries=1,
-                    )
-
-        # Sync 35-Day Closed History (Daily / Weekly / Monthly Analytics Ready)
+        # Prepare closed history batch every 15s locally from MT5, then flush async
         win_rate_pct = float(ctrl.get("win_rate_pct", 0.0))
+        closed_batch_payload: Optional[Dict[str, Any]] = None
         if time.time() - self.last_history_sync >= 15.0:
             try:
-                win_rate_pct = self.sync_closed_history(acct.balance, fallback_win_rate=win_rate_pct)
+                closed_rows, computed_wr = self._collect_closed_history_local(
+                    float(acct.balance), fallback_win_rate=win_rate_pct
+                )
+                win_rate_pct = computed_wr
+                if closed_rows:
+                    closed_batch_payload = {"rows": closed_rows[-200:], "win_rate_pct": win_rate_pct}
             except Exception as hist_exc:
-                logger.warning(f"Closed history sync failed (retrying next cycle): {hist_exc}")
+                logger.warning(f"Local MT5 history read failed (retrying next cycle): {hist_exc}")
             self.last_history_sync = time.time()
 
-        # Update Account Telemetry Heartbeat (never overwrites ai_worker_running; 300s grace window)
-        hb_resp = self._safe_sb(
-            "worker_control.heartbeat",
-            lambda: self.sb.table("worker_control").update(
-                {
+        # Hand snapshot off to async Supabase thread (never stalls 2s MT5 Profit-Lock loop)
+        with self._state_lock:
+            self._latest_telemetry_payload = {
+                "live_rows": live_rows,
+                "journal_open_rows": journal_open_rows,
+                "live_tickets": live_tickets,
+                "heartbeat": {
                     "demo_mode_locked": True,
                     "account_login": f"Exness Demo #{acct.login}",
                     "account_server": acct.server,
@@ -1424,23 +1478,14 @@ class ExnessMT5Worker:
                     "circuit_breaker_tripped": breaker_tripped,
                     "mt5_heartbeat_at": now_iso,
                     "updated_at": now_iso,
-                }
-            ).eq("id", 1).execute(),
-            default=None,
-            retries=1,
-        )
-        if hb_resp is not None:
-            self.last_successful_heartbeat_ts = time.time()
-        else:
-            grace_remaining = max(
-                0.0, HEARTBEAT_GRACE_SECONDS - (time.time() - self.last_successful_heartbeat_ts)
-            )
-            logger.warning(
-                f"Heartbeat update delayed (within {HEARTBEAT_GRACE_SECONDS:.0f}s grace window; "
-                f"{grace_remaining:.0f}s remaining) — worker remains {'ACTIVE' if ai_running else 'PAUSED'}."
-            )
+                },
+            }
+            if closed_batch_payload is not None:
+                self._pending_history_payload = closed_batch_payload
+        self._sync_event.set()
 
         # Run 60s Native MT5 8-Strategy Confluence Scan + Execute Pending Signals
+        # (Only new entries pause when ai_running=False or breaker_tripped=True; open trades remain protected)
         if ai_running and not breaker_tripped:
             if time.time() - self.last_local_strategy_scan >= LOCAL_SCAN_INTERVAL_SECONDS:
                 try:
@@ -1453,7 +1498,9 @@ class ExnessMT5Worker:
             except Exception as sig_exc:
                 logger.warning(f"Pending signal processor encountered transient error (will retry): {sig_exc}")
 
-    def sync_closed_history(self, balance: float, fallback_win_rate: float = 0.0) -> float:
+    def _collect_closed_history_local(
+        self, balance: float, fallback_win_rate: float = 0.0
+    ) -> Tuple[List[Dict[str, Any]], float]:
         history_floor_utc = get_history_sync_floor_utc()
         rolling_start = datetime.now(timezone.utc) - timedelta(days=35)
         start = max(rolling_start, history_floor_utc)
@@ -1463,10 +1510,9 @@ class ExnessMT5Worker:
             orders = mt5.history_orders_get(start - timedelta(days=7), end) or []
         except Exception as mt5_hist_exc:
             logger.warning(f"MT5 history query failed (retaining win rate): {mt5_hist_exc}")
-            return fallback_win_rate
+            return [], fallback_win_rate
         reverse_map = {v: k for k, v in self.symbol_map.items()}
 
-        # Index entry deals & historical orders by position_id so Entry Price, SL, TP & Strategy are accurate
         entry_deals_by_pos: Dict[int, Any] = {}
         orders_by_pos: Dict[int, List[Any]] = {}
         for o in orders:
@@ -1554,105 +1600,299 @@ class ExnessMT5Worker:
                 }
             )
 
-        if closed_rows:
-            batch = closed_rows[-200:]
-            upserted_history = self._safe_sb(
-                "trade_history.upsert",
-                lambda: self.sb.table("trade_history").upsert(batch, on_conflict="ticket").execute(),
+        wr = round((wins / total) * 100.0, 1) if total > 0 else fallback_win_rate
+        return closed_rows, wr
+
+    def _flush_closed_history_to_supabase(self, batch: List[Dict[str, Any]]) -> None:
+        if not batch:
+            return
+        upserted_history = self._safe_sb(
+            "trade_history.upsert",
+            lambda: self.sb.table("trade_history").upsert(batch, on_conflict="ticket").execute(),
+            default=None,
+            retries=1,
+        )
+        if upserted_history is None:
+            compat_batch = [{k: v for k, v in r.items() if k != "strategy_used"} for r in batch]
+            self._safe_sb(
+                "trade_history.upsert.compat",
+                lambda: self.sb.table("trade_history").upsert(compat_batch, on_conflict="ticket").execute(),
                 default=None,
                 retries=1,
             )
-            if upserted_history is None:
-                compat_batch = [{k: v for k, v in r.items() if k != "strategy_used"} for r in batch]
-                self._safe_sb(
-                    "trade_history.upsert.compat",
-                    lambda: self.sb.table("trade_history").upsert(compat_batch, on_conflict="ticket").execute(),
-                    default=None,
-                    retries=1,
-                )
 
-            # Automatically analyze & record Mk Mentality Post-Mortems for any newly closed trades
-            try:
-                existing_lessons_resp = self._safe_sb(
-                    "mk_mentality_lessons.existing",
-                    lambda: self.sb.table("mk_mentality_lessons").select("trade_id").limit(400).execute(),
-                    default=None,
-                    retries=1,
-                )
-                if existing_lessons_resp is not None:
-                    recorded_trade_ids = {int(x["trade_id"]) for x in (existing_lessons_resp.data or [])}
-                    new_lessons = [
-                        self.build_mk_post_mortem(r)
-                        for r in batch
-                        if int(r["ticket"]) not in recorded_trade_ids
-                    ]
-                    if new_lessons:
-                        self._safe_sb(
-                            "mk_mentality_lessons.upsert",
-                            lambda: self.sb.table("mk_mentality_lessons").upsert(
-                                new_lessons, on_conflict="trade_id", ignore_duplicates=True
-                            ).execute(),
-                            retries=1,
-                        )
-                        losses_learned = sum(1 for item in new_lessons if item["result"] == "LOSS")
-                        self.log_event(
-                            "INFO",
-                            f"Mk Mentality Post-Mortem analyzed {len(new_lessons)} closed trade(s); armed {losses_learned} new mistake-prevention rule(s).",
-                            {"analyzed": len(new_lessons), "new_active_rules": losses_learned},
-                            source="MK_MENTALITY",
-                        )
-            except Exception as mk_exc:
-                logger.debug(f"Mk Mentality post-mortem sync skipped: {mk_exc}")
-
-            # The automatic Mk journal is keyed by MT5 position_id, so repeated
-            # polling safely updates the same trade instead of creating duplicates.
-            try:
-                journal_rows: List[Dict[str, Any]] = []
-                for row in batch:
-                    lesson = self.build_mk_post_mortem(row)
-                    journal_rows.append({
-                        "position_id": int(row.get("position_id") or row["ticket"]),
-                        "ticket": int(row["ticket"]),
-                        "entry_ticket": int(row.get("entry_ticket") or 0),
-                        "close_ticket": int(row["ticket"]),
-                        "symbol": row["symbol"],
-                        "side": row["side"],
-                        "volume": float(row["volume"]),
-                        "entry_price": float(row["entry_price"]),
-                        "exit_price": float(row["close_price"]),
-                        "stop_loss": row.get("stop_loss"),
-                        "take_profit": row.get("take_profit"),
-                        "strategy_used": row.get("strategy_used") or "UNKNOWN",
-                        "pnl_usd": float(row["pnl_usd"]),
-                        "result": row["result"],
-                        "rule_compliance": bool(row.get("rule_compliance", False)),
-                        "rule_followed": bool(row.get("rule_compliance", False)),
-                        "why_taken": f"Automated MT5 trade via {row.get('strategy_used') or 'UNKNOWN'}; {row.get('close_reason') or ''}",
-                        "ai_lesson": str(lesson.get("future_rule") or lesson.get("reason_why") or ""),
-                        "opened_at": row["opened_at"],
-                        "closed_at": row["closed_at"],
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
-                    })
-                if journal_rows:
+        try:
+            existing_lessons_resp = self._safe_sb(
+                "mk_mentality_lessons.existing",
+                lambda: self.sb.table("mk_mentality_lessons").select("trade_id").limit(400).execute(),
+                default=None,
+                retries=1,
+            )
+            if existing_lessons_resp is not None:
+                recorded_trade_ids = {int(x["trade_id"]) for x in (existing_lessons_resp.data or [])}
+                new_lessons = [
+                    self.build_mk_post_mortem(r)
+                    for r in batch
+                    if int(r["ticket"]) not in recorded_trade_ids
+                ]
+                if new_lessons:
                     self._safe_sb(
-                        "mk_trading_journal.upsert_closed",
-                        lambda: self.sb.table("mk_trading_journal").upsert(
-                            journal_rows, on_conflict="position_id"
+                        "mk_mentality_lessons.upsert",
+                        lambda: self.sb.table("mk_mentality_lessons").upsert(
+                            new_lessons, on_conflict="trade_id", ignore_duplicates=True
                         ).execute(),
                         retries=1,
                     )
-            except Exception as journal_exc:
-                logger.warning(f"Automatic Mk trading journal sync skipped (will retry): {journal_exc}")
+                    losses_learned = sum(1 for item in new_lessons if item["result"] == "LOSS")
+                    self.log_event(
+                        "INFO",
+                        f"Mk Mentality Post-Mortem analyzed {len(new_lessons)} closed trade(s); armed {losses_learned} new mistake-prevention rule(s).",
+                        {"analyzed": len(new_lessons), "new_active_rules": losses_learned},
+                        source="MK_MENTALITY",
+                    )
+        except Exception as mk_exc:
+            logger.debug(f"Mk Mentality post-mortem sync skipped: {mk_exc}")
 
-        return round((wins / total) * 100.0, 1) if total > 0 else 0.0
+        try:
+            journal_rows: List[Dict[str, Any]] = []
+            for row in batch:
+                lesson = self.build_mk_post_mortem(row)
+                journal_rows.append({
+                    "position_id": int(row.get("position_id") or row["ticket"]),
+                    "ticket": int(row["ticket"]),
+                    "entry_ticket": int(row.get("entry_ticket") or 0),
+                    "close_ticket": int(row["ticket"]),
+                    "symbol": row["symbol"],
+                    "side": row["side"],
+                    "volume": float(row["volume"]),
+                    "entry_price": float(row["entry_price"]),
+                    "exit_price": float(row["close_price"]),
+                    "stop_loss": row.get("stop_loss"),
+                    "take_profit": row.get("take_profit"),
+                    "strategy_used": row.get("strategy_used") or "UNKNOWN",
+                    "pnl_usd": float(row["pnl_usd"]),
+                    "result": row["result"],
+                    "rule_compliance": bool(row.get("rule_compliance", False)),
+                    "rule_followed": bool(row.get("rule_compliance", False)),
+                    "why_taken": f"Automated MT5 trade via {row.get('strategy_used') or 'UNKNOWN'}; {row.get('close_reason') or ''}",
+                    "ai_lesson": str(lesson.get("future_rule") or lesson.get("reason_why") or ""),
+                    "opened_at": row["opened_at"],
+                    "closed_at": row["closed_at"],
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                })
+            if journal_rows:
+                self._safe_sb(
+                    "mk_trading_journal.upsert_closed",
+                    lambda: self.sb.table("mk_trading_journal").upsert(
+                        journal_rows, on_conflict="position_id"
+                    ).execute(),
+                    retries=1,
+                )
+        except Exception as journal_exc:
+            logger.warning(f"Automatic Mk trading journal sync skipped (will retry): {journal_exc}")
 
     # -------------------------------------------------------------------------
-    # Fault-Tolerant 24/7 Main Loop
+    # Asynchronous Background Supabase Sync Thread (Never Blocks 2s MT5 Loop)
+    # -------------------------------------------------------------------------
+    def _supabase_sync_loop(self) -> None:
+        last_cache_refresh = 0.0
+        while not self._stop_event.is_set():
+            try:
+                self._sync_event.wait(timeout=2.0)
+                self._sync_event.clear()
+
+                # 1. Read worker_control & preserve last known ACTIVE/PAUSED state on timeouts
+                ctrl_resp = self._safe_sb(
+                    "worker_control.select",
+                    lambda: self.sb.table("worker_control").select("*").eq("id", 1).single().execute(),
+                    default=None,
+                    retries=1,
+                )
+                if ctrl_resp is not None and ctrl_resp.data is not None:
+                    ctrl_data = ctrl_resp.data
+                    with self._state_lock:
+                        self._cached_ctrl = dict(ctrl_data)
+                        if "ai_worker_running" in ctrl_data and ctrl_data.get("ai_worker_running") is not None:
+                            self.last_known_ai_running = bool(ctrl_data.get("ai_worker_running"))
+                        if bool(ctrl_data.get("emergency_close_all", False)):
+                            self._emergency_close_requested = True
+
+                # 2. Handle explicit Owner emergency reset acknowledgement if triggered
+                with self._state_lock:
+                    reset_emergency = getattr(self, "_pending_emergency_reset", False)
+                    if reset_emergency:
+                        self._pending_emergency_reset = False
+                if reset_emergency:
+                    self._safe_sb(
+                        "worker_control.emergency_reset",
+                        lambda: self.sb.table("worker_control").update(
+                            {"emergency_close_all": False, "ai_worker_running": False}
+                        ).eq("id", 1).execute(),
+                        retries=2,
+                    )
+
+                # 3. Drain queued logs
+                with self._state_lock:
+                    logs_to_send = list(self._pending_log_queue)
+                    self._pending_log_queue.clear()
+                if logs_to_send:
+                    self._safe_sb(
+                        "worker_logs.insert_batch",
+                        lambda batch=logs_to_send: self.sb.table("worker_logs").insert(batch).execute(),
+                        retries=1,
+                    )
+
+                # 4. Drain pending signal inserts & status updates
+                with self._state_lock:
+                    sigs_to_insert = list(self._pending_signals_insert)
+                    self._pending_signals_insert.clear()
+                    scan_ts = getattr(self, "_pending_scan_ts", None)
+                    self._pending_scan_ts = None
+                    sig_updates = list(self._pending_signal_updates)
+                    self._pending_signal_updates.clear()
+
+                if sigs_to_insert:
+                    inserted = self._safe_sb(
+                        "signals.insert",
+                        lambda rows=sigs_to_insert: self.sb.table("signals").insert(rows).execute(),
+                        default=None,
+                        retries=1,
+                    )
+                    if inserted is None:
+                        compat = [
+                            {k: v for k, v in row.items() if k not in ("strategy_used", "confluence_count")}
+                            for row in sigs_to_insert
+                        ]
+                        self._safe_sb(
+                            "signals.insert.compat",
+                            lambda rows=compat: self.sb.table("signals").insert(rows).execute(),
+                            default=None,
+                            retries=1,
+                        )
+                if scan_ts:
+                    self._safe_sb(
+                        "worker_control.scan_ts",
+                        lambda ts=scan_ts: self.sb.table("worker_control").update({"ai_last_scan_at": ts}).eq("id", 1).execute(),
+                        default=None,
+                        retries=1,
+                    )
+                for sid, upd in sig_updates:
+                    self._safe_sb(
+                        "signals.update",
+                        lambda s_id=sid, payload=upd: self.sb.table("signals").update(payload).eq("id", s_id).execute(),
+                        retries=1,
+                    )
+
+                # 5. Flush latest open_positions + heartbeat telemetry
+                with self._state_lock:
+                    telemetry = self._latest_telemetry_payload
+                    self._latest_telemetry_payload = None
+                    history_payload = self._pending_history_payload
+                    self._pending_history_payload = None
+
+                if telemetry is not None:
+                    live_rows = telemetry["live_rows"]
+                    journal_open_rows = telemetry["journal_open_rows"]
+                    live_tickets = telemetry["live_tickets"]
+                    hb_payload = telemetry["heartbeat"]
+
+                    if live_rows:
+                        self._safe_sb(
+                            "open_positions.upsert",
+                            lambda rows=live_rows: self.sb.table("open_positions").upsert(rows, on_conflict="ticket").execute(),
+                            retries=1,
+                        )
+                    if journal_open_rows:
+                        self._safe_sb(
+                            "mk_trading_journal.upsert_open",
+                            lambda rows=journal_open_rows: self.sb.table("mk_trading_journal").upsert(rows, on_conflict="position_id").execute(),
+                            retries=1,
+                        )
+
+                    existing_resp = self._safe_sb(
+                        "open_positions.select",
+                        lambda: self.sb.table("open_positions").select("ticket").execute(),
+                        default=None,
+                        retries=1,
+                    )
+                    if existing_resp is not None:
+                        for row in existing_resp.data or []:
+                            if int(row["ticket"]) not in live_tickets:
+                                tkt = row["ticket"]
+                                self._safe_sb(
+                                    "open_positions.delete_closed",
+                                    lambda t=tkt: self.sb.table("open_positions").delete().eq("ticket", t).execute(),
+                                    retries=1,
+                                )
+
+                    hb_resp = self._safe_sb(
+                        "worker_control.heartbeat",
+                        lambda payload=hb_payload: self.sb.table("worker_control").update(payload).eq("id", 1).execute(),
+                        default=None,
+                        retries=1,
+                    )
+                    if hb_resp is not None:
+                        self.last_successful_heartbeat_ts = time.time()
+                    else:
+                        grace_remaining = max(
+                            0.0, HEARTBEAT_GRACE_SECONDS - (time.time() - self.last_successful_heartbeat_ts)
+                        )
+                        logger.warning(
+                            f"Heartbeat update delayed (within {HEARTBEAT_GRACE_SECONDS:.0f}s grace window; "
+                            f"{grace_remaining:.0f}s remaining) — worker remains {'ACTIVE' if self.last_known_ai_running else 'PAUSED'}."
+                        )
+
+                if history_payload is not None:
+                    self._flush_closed_history_to_supabase(history_payload["rows"])
+
+                # 6. Refresh cached pending signals, Mk rules & priority weights asynchronously
+                cutoff = (datetime.now(timezone.utc) - timedelta(minutes=6)).isoformat()
+                pend_resp = self._safe_sb(
+                    "signals.select_pending",
+                    lambda: (
+                        self.sb.table("signals")
+                        .select("*")
+                        .eq("status", "PENDING")
+                        .gte("created_at", cutoff)
+                        .order("confidence_score", desc=True)
+                        .limit(6)
+                        .execute()
+                    ),
+                    default=None,
+                    retries=1,
+                )
+                if pend_resp is not None:
+                    with self._state_lock:
+                        self._cached_pending_signals = list(pend_resp.data or [])
+
+                if time.time() - last_cache_refresh >= 20.0:
+                    mk_rules = self.get_active_mk_rules()
+                    weights = self.get_strategy_priority_weights()
+                    with self._state_lock:
+                        self._cached_mk_rules = mk_rules
+                        self._cached_priority_weights = weights
+                    last_cache_refresh = time.time()
+
+            except Exception as sync_exc:
+                logger.warning(f"Async Supabase sync loop recovered from error (MT5 2s loop unaffected): {sync_exc}")
+                time.sleep(1.0)
+
+    # -------------------------------------------------------------------------
+    # Fault-Tolerant 24/7 Main Loop (2s Local MT5 Profit-Lock + Async Supabase)
     # -------------------------------------------------------------------------
     def run_forever(self) -> None:
-        logger.info("Starting 24/7 Exness MT5 Multi-Strategy Demo Executor Loop (2s real-time sync, timeout=10s)...")
+        logger.info("Starting 24/7 Exness MT5 Multi-Strategy Demo Executor Loop (2s local Profit-Lock + async Supabase sync)...")
+        if self._sync_thread is None or not self._sync_thread.is_alive():
+            self._sync_thread = threading.Thread(
+                target=self._supabase_sync_loop,
+                name="supabase-async-sync",
+                daemon=True,
+            )
+            self._sync_thread.start()
+
         backoff = 2.0
         while True:
+            loop_start = time.time()
             try:
                 if not self.ensure_mt5_connected():
                     logger.warning(f"Scanning market... | MT5 unavailable — auto-retrying in {backoff:.0f}s...")
@@ -1665,16 +1905,25 @@ class ExnessMT5Worker:
                     continue
 
                 backoff = 2.0
+                # 1. Local MT5 50% Profit-Lock Trailing Stop ALWAYS runs first every 2s
+                self.manage_profit_lock_trailing_stops()
+                # 2. Local MT5 telemetry snapshot + non-blocking async Supabase queue
                 self.sync_positions_and_telemetry()
                 self._consecutive_mt5_failures = 0
-                time.sleep(SYNC_INTERVAL_SECONDS)
+
+                elapsed = time.time() - loop_start
+                time.sleep(max(0.25, SYNC_INTERVAL_SECONDS - elapsed))
 
             except KeyboardInterrupt:
                 logger.info("Graceful shutdown requested by Owner.")
+                self._stop_event.set()
+                self._sync_event.set()
                 if mt5 is not None:
                     mt5.shutdown()
                 break
             except SystemExit:
+                self._stop_event.set()
+                self._sync_event.set()
                 raise
             except Exception as exc:
                 self._consecutive_mt5_failures += 1

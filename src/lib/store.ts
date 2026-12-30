@@ -454,13 +454,20 @@ export async function setWorkerRunningState(running: boolean): Promise<WorkerCon
   ]).catch(() => undefined);
 
   if (sb) {
-    const { data } = await sb
-      .from("worker_control")
-      .update({ ai_worker_running: running, demo_mode_locked: true, updated_at: nowIso })
-      .eq("id", 1)
-      .select("*")
-      .single();
-    if (data) return normalizeWorkerControl(data as Record<string, unknown>);
+    try {
+      const { data } = await Promise.race([
+        sb
+          .from("worker_control")
+          .update({ ai_worker_running: running, demo_mode_locked: true, updated_at: nowIso })
+          .eq("id", 1)
+          .select("*")
+          .single(),
+        new Promise<{ data: null }>((resolve) => setTimeout(() => resolve({ data: null }), 5000)),
+      ]);
+      if (data) return normalizeWorkerControl(data as Record<string, unknown>);
+    } catch {
+      // Fall through to safe in-memory control fallback; never crash or auto-pause on timeout
+    }
   }
 
   const vault = getVault();
@@ -475,28 +482,46 @@ export async function triggerEmergencyCloseAll(): Promise<{ closedCount: number;
   const sb = getServerSupabase();
 
   if (sb) {
-    const { data: openRows } = await sb.from("open_positions").select("*");
-    const count = (openRows || []).length;
+    try {
+      const { data: openRows } = await Promise.race([
+        sb.from("open_positions").select("*"),
+        new Promise<{ data: null }>((resolve) => setTimeout(() => resolve({ data: null }), 4000)),
+      ]);
+      const count = (openRows || []).length;
 
-    await sb
-      .from("worker_control")
-      .update({
-        emergency_close_all: true,
-        ai_worker_running: false,
-        demo_mode_locked: true,
-        updated_at: nowIso,
-      })
-      .eq("id", 1);
+      await Promise.race([
+        sb
+          .from("worker_control")
+          .update({
+            emergency_close_all: true,
+            ai_worker_running: false,
+            demo_mode_locked: true,
+            updated_at: nowIso,
+          })
+          .eq("id", 1),
+        new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+      ]);
 
-    await appendWorkerLog(
-      "EMERGENCY",
-      "CRITICAL",
-      `EMERGENCY KILL-SWITCH ACTIVATED BY OWNER: Signaled MT5 Worker to liquidate ${count} open position(s) & halt AI trading.`,
-      { closedQueued: count }
-    );
+      Promise.race([
+        appendWorkerLog(
+          "EMERGENCY",
+          "CRITICAL",
+          `EMERGENCY KILL-SWITCH ACTIVATED BY OWNER: Signaled MT5 Worker to liquidate ${count} open position(s) & halt AI trading.`,
+          { closedQueued: count }
+        ),
+        new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+      ]).catch(() => undefined);
 
-    const { data: ctrl } = await sb.from("worker_control").select("*").eq("id", 1).single();
-    return { closedCount: count, control: ctrl as WorkerControlState };
+      const { data: ctrl } = await Promise.race([
+        sb.from("worker_control").select("*").eq("id", 1).single(),
+        new Promise<{ data: null }>((resolve) => setTimeout(() => resolve({ data: null }), 3000)),
+      ]);
+      if (ctrl) {
+        return { closedCount: count, control: normalizeWorkerControl(ctrl as Record<string, unknown>) };
+      }
+    } catch {
+      // Fall through to safe local control response
+    }
   }
 
   const vault = getVault();
