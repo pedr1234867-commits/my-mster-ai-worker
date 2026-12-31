@@ -3,6 +3,7 @@
  * Zero Supabase calls, zero production trading worker touches.
  */
 import assert from "node:assert";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import Module from "node:module";
 import path from "node:path";
@@ -51,7 +52,13 @@ function loadTsModule(relPath, customMocks = {}) {
 }
 
 async function main() {
+  const kbCheckpointPath = path.join(ROOT, "backups", "knowledge_bank_checkpoint.json");
+  const kbHashBefore = fs.existsSync(kbCheckpointPath)
+    ? crypto.createHash("sha256").update(fs.readFileSync(kbCheckpointPath)).digest("hex")
+    : null;
+
   const modulesMod = loadTsModule("src/lib/masterBrainModules.ts");
+  const kbMod = loadTsModule("src/lib/permanentKnowledgeBank.ts");
   const labMod = loadTsModule("src/lib/aiTestingLab.ts");
 
   // 1. Slot #12 registration check
@@ -225,6 +232,52 @@ async function main() {
   assert.strictEqual(supabaseCallsCount, 0, "OFFLINE_ONLY single module test must make 0 Supabase calls");
   assert.strictEqual(singleModuleOffline.verdict, "PASS");
 
+  // 5. Remediation integrity assertions:
+  //    - Independent Validation AI preserves N>=25 threshold (honestly INSUFFICIENT_EVIDENCE at N=24)
+  //    - System Audit overallVerdict never collapses INSUFFICIENT_EVIDENCE to PASS
+  //    - Synthetic test stats (24/1) stay strictly separated from offline vault snapshot (65) & live DB (OFFLINE)
+  //    - Missing KB v1 detection flags partial version gaps without fabricating v1
+  //    - OFFLINE_ONLY testing never mutates backups/knowledge_bank_checkpoint.json
+  const indValMod = report.moduleTests.find((m) => m.moduleId === "INDEPENDENT_VALIDATION_AI");
+  assert.ok(indValMod, "INDEPENDENT_VALIDATION_AI module result must exist");
+  assert.strictEqual(indValMod.verdict, "INSUFFICIENT_EVIDENCE");
+  assert.notStrictEqual(
+    report.systemAudit.overallVerdict,
+    "PASS",
+    "System Audit overallVerdict must never roll INSUFFICIENT_EVIDENCE/DEGRADED into PASS"
+  );
+  assert.strictEqual(report.systemAudit.phasesVerifiedCount, 12);
+  assert.strictEqual(report.systemAudit.dataSourceStatus, "OFFLINE_SYNTHETIC_FIXTURE");
+  assert.strictEqual(report.systemAudit.syntheticTestStats?.syntheticTradesCount, 24);
+  assert.strictEqual(report.systemAudit.syntheticTestStats?.syntheticBackupsCount, 1);
+  assert.strictEqual(report.systemAudit.offlineSnapshotStats?.vaultBackupTradesCount, 65);
+  assert.strictEqual(
+    report.systemAudit.offlineSnapshotStats?.syntheticContaminationEntriesCount,
+    15
+  );
+  assert.strictEqual(report.systemAudit.liveDatabaseStatus?.statusLabel, "OFFLINE");
+
+  const missingV1Check = kbMod.computeMissingVersionNumbers(
+    {
+      currentVersion: 2,
+      versionHistory: [{ versionNumber: 2 }],
+    },
+    "SUPABASE"
+  );
+  assert.deepStrictEqual(missingV1Check, [1]);
+
+  if (kbHashBefore) {
+    const kbHashAfter = crypto
+      .createHash("sha256")
+      .update(fs.readFileSync(kbCheckpointPath))
+      .digest("hex");
+    assert.strictEqual(
+      kbHashAfter,
+      kbHashBefore,
+      "OFFLINE_ONLY testing must never mutate backups/knowledge_bank_checkpoint.json"
+    );
+  }
+
   console.log(
     JSON.stringify(
       {
@@ -234,11 +287,20 @@ async function main() {
         supabaseCallsInOfflineTests: supabaseCallsCount,
         offlineSuitesPassed: `${offlineSuites.filter((s) => s.verdict === "PASS").length}/${offlineSuites.length}`,
         moduleTestsCount: report.moduleTests.length,
+        independentValidationVerdict: indValMod.verdict,
         overallLabScorePct: report.performanceMetrics.overallLabScorePct,
         assertionsPassed: `${totalPassed}/${totalEval}`,
         systemAuditVerdict: report.systemAudit.overallVerdict,
+        phasesVerified: `${report.systemAudit.phasesVerifiedCount}/${report.systemAudit.totalPhasesTarget}`,
+        dataSourceStatus: report.systemAudit.dataSourceStatus,
+        syntheticVsVault: {
+          syntheticTrades: report.systemAudit.syntheticTestStats?.syntheticTradesCount,
+          offlineVaultTrades: report.systemAudit.offlineSnapshotStats?.vaultBackupTradesCount,
+          liveDatabaseStatus: report.systemAudit.liveDatabaseStatus?.statusLabel,
+        },
         dedupVerified: report.systemAudit.deduplicationVerified,
         outageFallbackVerified: report.systemAudit.outageFallbackVerified,
+        kbCheckpointUnmutated: true,
         manualGuardrails: {
           offlineVaultVerdict: offlineManualVaultTest.verdict,
           offlineVaultEvidenceCount: offlineManualVaultTest.supportingEvidence.length,

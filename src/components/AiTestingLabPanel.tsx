@@ -284,7 +284,7 @@ export default function AiTestingLabPanel({
             Interactive AI Intelligence Testing Lab, Offline Stress Suites &amp; System Audit
           </h3>
           <p className="text-[11px] text-slate-400 mt-0.5 max-w-3xl">
-            Tests custom educational questions, audits every AI module (Phases 2–12) independently, executes 7 offline replay/adversarial/hallucination suites (0 DB calls), and computes all performance scores directly from executed assertions.
+            Tests custom educational questions, audits every AI module (Phases 2–12) independently, executes 8 offline replay/adversarial/hallucination/grounding suites (0 DB calls), and separates synthetic fixtures from historical database records.
           </p>
         </div>
 
@@ -296,7 +296,7 @@ export default function AiTestingLabPanel({
               void executeLabPost(
                 "TEST_ALL_MODULES",
                 {},
-                "Auditing all 11 AI modules, 7 offline suites & Phase 1–13 system integrity..."
+                "Auditing all 11 AI modules, 8 offline suites & Phase 1–13 system integrity..."
               )
             }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/45 transition disabled:opacity-50"
@@ -314,7 +314,7 @@ export default function AiTestingLabPanel({
               void executeLabPost(
                 "RUN_OFFLINE_SUITE",
                 {},
-                "Running 7 offline replay, blind, contradiction & hallucination suites..."
+                "Running 8 offline replay, blind, contradiction, hallucination & grounding suites..."
               );
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-500/40 transition disabled:opacity-50"
@@ -764,28 +764,68 @@ export default function AiTestingLabPanel({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono">
             <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-2.5">
               <div className="text-[10px] text-slate-400">Phases Verified</div>
-              <div className="text-sm font-bold text-emerald-300 mt-0.5">
-                {audit.phasesVerifiedCount}/{audit.totalPhasesTarget}
+              <div
+                className={`text-sm font-bold mt-0.5 ${
+                  audit.overallVerdict === "PASS"
+                    ? "text-emerald-300"
+                    : audit.overallVerdict === "FAIL"
+                    ? "text-rose-300"
+                    : "text-amber-300"
+                }`}
+              >
+                {audit.phasesVerifiedCount}/{audit.totalPhasesTarget} ({audit.overallVerdict})
               </div>
             </div>
             <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-2.5">
-              <div className="text-[10px] text-slate-400">Protected Tables</div>
+              <div className="text-[10px] text-slate-400">
+                {audit.databaseConnected ? "Live Supabase (Trades / Backups)" : "Synthetic Fixture (Trades / Backups)"}
+              </div>
               <div className="text-sm font-bold text-cyan-300 mt-0.5">
-                {audit.protectedTablesCount} Guarded
+                {audit.databaseConnected
+                  ? `${audit.historicalTradesCount} / ${audit.backupsTotal} (VERIFIED_LIVE)`
+                  : `${audit.syntheticTestStats?.syntheticTradesCount ?? audit.historicalTradesCount} / ${audit.syntheticTestStats?.syntheticBackupsCount ?? audit.backupsTotal} (SYNTHETIC)`}
               </div>
             </div>
             <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-2.5">
-              <div className="text-[10px] text-slate-400">Trades / Backups</div>
+              <div className="text-[10px] text-slate-400">Offline Vault Snapshot</div>
               <div className="text-sm font-bold text-white mt-0.5">
-                {audit.historicalTradesCount} / {audit.backupsTotal}
+                {audit.offlineSnapshotStats
+                  ? `${audit.offlineSnapshotStats.vaultBackupTradesCount} Trades (LOCAL)`
+                  : `${audit.protectedTablesCount} Tables Guarded`}
               </div>
             </div>
             <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-2.5">
-              <div className="text-[10px] text-slate-400">Knowledge Bank SHA-256</div>
+              <div className="text-[10px] text-slate-400">KB Backend &amp; SHA-256</div>
               <div className="text-sm font-bold text-amber-300 mt-0.5">
-                {audit.knowledgeBankEntriesCount} ({audit.knowledgeBankChecksumsOk ? "VALID" : "WARN"})
+                {audit.knowledgeBankEntriesCount} · {audit.knowledgeBankPersistenceBackend ?? "DISK"} ({audit.knowledgeBankChecksumsOk ? "VALID" : "WARN"})
               </div>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-cyan-500/25 bg-slate-950/85 p-3 text-[11px] space-y-1">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+              <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-200 border border-cyan-500/35">
+                Source: {audit.dataSourceStatus ?? (audit.databaseConnected ? "VERIFIED_LIVE" : "OFFLINE_SYNTHETIC_FIXTURE")}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
+                Live DB: {audit.liveDatabaseStatus?.statusLabel ?? (audit.databaseConnected ? "VERIFIED_LIVE" : "OFFLINE")}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-900 text-amber-200 border border-amber-500/35">
+                Protected Tables: {audit.protectedTablesCount} Guarded
+              </span>
+            </div>
+            {audit.syntheticTestStats && !audit.databaseConnected && (
+              <div className="text-slate-300">
+                <strong className="text-cyan-300">Synthetic vs. Historical Separation:</strong>{" "}
+                {audit.syntheticTestStats.note}
+              </div>
+            )}
+            {audit.offlineSnapshotStats && (
+              <div className="text-slate-400">
+                <strong className="text-slate-200">Local Checkpoints:</strong>{" "}
+                {audit.offlineSnapshotStats.note}
+              </div>
+            )}
           </div>
 
           <div className="space-y-2">

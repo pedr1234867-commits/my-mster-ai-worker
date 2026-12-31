@@ -38,6 +38,7 @@ import {
 } from "@/lib/independentValidationAi";
 import {
   computeKnowledgeSha256,
+  isSyntheticReplayKnowledgeEntry,
   mergeCandidatesIntoKnowledgeStore,
   runPermanentKnowledgeBank,
   verifyEntryIntegrity,
@@ -1985,6 +1986,75 @@ export function computeIntelligencePerformanceMetrics(
   };
 }
 
+function readOfflineSnapshotAuditMeta(): {
+  vaultBackupFile: string | null;
+  vaultBackupTradesCount: number;
+  knowledgeCheckpointEntriesCount: number;
+  syntheticContaminationEntriesCount: number;
+} {
+  let vaultBackupFile: string | null = null;
+  let vaultBackupTradesCount = 0;
+  let knowledgeCheckpointEntriesCount = 0;
+  let syntheticContaminationEntriesCount = 0;
+
+  try {
+    const backupsDir = path.join(process.cwd(), "backups");
+    if (fs.existsSync(backupsDir)) {
+      const files = fs
+        .readdirSync(backupsDir)
+        .filter((f) => f.startsWith("vault_backup_") && f.endsWith(".json"))
+        .sort()
+        .reverse();
+      if (files[0]) {
+        vaultBackupFile = files[0];
+        const raw = JSON.parse(
+          fs.readFileSync(path.join(backupsDir, files[0]), "utf8")
+        ) as {
+          counts?: Record<string, number>;
+          payload?: { trade_history?: unknown[]; ai_memory_experiences?: unknown[] };
+        };
+        vaultBackupTradesCount = Number(
+          raw.counts?.trade_history ??
+            raw.payload?.trade_history?.length ??
+            raw.payload?.ai_memory_experiences?.length ??
+            0
+        );
+      }
+
+      const kbPath = path.join(backupsDir, "knowledge_bank_checkpoint.json");
+      if (fs.existsSync(kbPath)) {
+        const kbRaw = JSON.parse(fs.readFileSync(kbPath, "utf8")) as {
+          entries?: Array<{
+            knowledgeKey?: string;
+            summary?: string;
+            evidenceReferences?: Array<{ refId?: string }>;
+          }>;
+        };
+        const entries = Array.isArray(kbRaw.entries) ? kbRaw.entries : [];
+        knowledgeCheckpointEntriesCount = entries.length;
+        syntheticContaminationEntriesCount = entries.filter((e) =>
+          isSyntheticReplayKnowledgeEntry({
+            knowledgeKey: String(e.knowledgeKey || ""),
+            summary: String(e.summary || ""),
+            evidenceReferences: Array.isArray(e.evidenceReferences)
+              ? e.evidenceReferences
+              : [],
+          })
+        ).length;
+      }
+    }
+  } catch {
+    // Graceful fallback if filesystem checkpoint unreadable
+  }
+
+  return {
+    vaultBackupFile,
+    vaultBackupTradesCount,
+    knowledgeCheckpointEntriesCount,
+    syntheticContaminationEntriesCount,
+  };
+}
+
 export async function runCompleteSystemAudit(ctx: {
   health: MemoryHealthReport;
   rawMemory: MemoryRetrievalResult;
@@ -2018,60 +2088,84 @@ export async function runCompleteSystemAudit(ctx: {
 
   const failedModules = ctx.moduleTests.filter((m) => m.verdict === "FAIL");
   const degradedModules = ctx.moduleTests.filter((m) => m.verdict === "DEGRADED");
+  const partialModules = ctx.moduleTests.filter((m) => m.verdict === "PARTIAL_PASS");
+  const insufficientModules = ctx.moduleTests.filter(
+    (m) => m.verdict === "INSUFFICIENT_EVIDENCE"
+  );
 
   const kb = ctx.knowledgeBankReport;
   const kbOk = Boolean(kb && kb.integrityAudit.allChecksumsVerified);
+  const kbIncompleteVersionsCount = kb?.integrityAudit.incompleteVersionHistoryCount ?? 0;
+  const offlineMeta = readOfflineSnapshotAuditMeta();
   const protectedOk =
     PROTECTED_SUPABASE_TABLES.length === 11 &&
     DATA_PROTECTION_POLICY.neverTruncateOrSeedOnLoadBuildDeploy &&
     DATA_PROTECTION_POLICY.preserveLiveExnessMt5SupabaseSync;
+
+  const moduleIntegrationVerdict: IntelligenceTestVerdict =
+    failedModules.length > 0
+      ? "FAIL"
+      : degradedModules.length > 0 || partialModules.length > 0
+      ? "DEGRADED"
+      : insufficientModules.length > 0
+      ? "INSUFFICIENT_EVIDENCE"
+      : "PASS";
+
+  const dbBackupVerdict: IntelligenceTestVerdict = !protectedOk
+    ? "FAIL"
+    : ctx.offlineOnly
+    ? "INSUFFICIENT_EVIDENCE"
+    : ctx.health.databaseConnected
+    ? "PASS"
+    : "DEGRADED";
+
+  const kbAuditVerdict: IntelligenceTestVerdict = !kbOk
+    ? "FAIL"
+    : kbIncompleteVersionsCount > 0 ||
+      ctx.offlineOnly ||
+      kb?.persistenceBackend !== "SUPABASE_AND_DISK"
+    ? "DEGRADED"
+    : "PASS";
 
   const findings: SystemAuditFinding[] = [
     {
       auditId: "audit_module_integration",
       area: "MODULE_INTEGRATION",
       title: "Phase 1–13 Cognitive Architecture Integration",
-      verdict:
-        failedModules.length > 0
-          ? "FAIL"
-          : degradedModules.length > 0
-          ? "DEGRADED"
-          : "PASS",
+      verdict: moduleIntegrationVerdict,
       detail: `${ctx.moduleTests.length} tested AI modules + Phase 13 Lab (${MASTER_BRAIN_MODULE_SLOTS.length} total slots): ${
         ctx.moduleTests.filter((m) => m.verdict === "PASS").length
-      } PASS, ${degradedModules.length} DEGRADED, ${failedModules.length} FAIL.`,
-      evidence: `Slots=${MASTER_BRAIN_MODULE_SLOTS.length}; Degraded=[${
-        degradedModules.map((d) => d.moduleId).join(", ") || "none"
-      }]`,
+      } PASS, ${degradedModules.length} DEGRADED, ${partialModules.length} PARTIAL_PASS, ${insufficientModules.length} INSUFFICIENT_EVIDENCE, ${failedModules.length} FAIL.`,
+      evidence: `Slots=${MASTER_BRAIN_MODULE_SLOTS.length}; InsufficientEvidence=[${
+        insufficientModules.map((d) => d.moduleId).join(", ") || "none"
+      }]; Degraded=[${degradedModules.map((d) => d.moduleId).join(", ") || "none"}]`,
     },
     {
       auditId: "audit_database_backups",
       area: "DATABASE_BACKUPS",
-      title: "Supabase Historical Records & Recoverable Backups",
-      verdict: !protectedOk
-        ? "FAIL"
-        : ctx.health.databaseConnected || ctx.offlineOnly
-        ? "PASS"
-        : "DEGRADED",
-      detail: `Protected tables=${PROTECTED_SUPABASE_TABLES.length}; historical trades=${ctx.health.counts.tradeHistoryTotal}, lessons=${ctx.health.counts.mkLessonsTotal}, backups=${ctx.health.counts.backupsTotal}.`,
-      evidence: ctx.health.latestBackup
-        ? `Latest backup: ${ctx.health.latestBackup.backup_label} (verified=${ctx.health.latestBackup.verified})`
-        : "No remote backup metadata in offline mode",
+      title: ctx.offlineOnly
+        ? "Offline Synthetic Fixture vs. Historical Database Records (Live DB Unchecked)"
+        : "Supabase Historical Records & Recoverable Backups",
+      verdict: dbBackupVerdict,
+      detail: ctx.offlineOnly
+        ? `Offline synthetic test fixture uses ${ctx.health.counts.tradeHistoryTotal} replay trades & ${ctx.health.counts.backupsTotal} synthetic backup (live Supabase unchecked in OFFLINE_ONLY). Local vault backup (${offlineMeta.vaultBackupFile || "none"}) holds ${offlineMeta.vaultBackupTradesCount} historical trades; ${PROTECTED_SUPABASE_TABLES.length} tables guarded.`
+        : `Live Supabase verified: ${PROTECTED_SUPABASE_TABLES.length} protected tables; historical trades=${ctx.health.counts.tradeHistoryTotal}, lessons=${ctx.health.counts.mkLessonsTotal}, remote backups=${ctx.health.counts.backupsTotal}.`,
+      evidence: ctx.offlineOnly
+        ? `source=OFFLINE_SYNTHETIC_FIXTURE(24/1), offlineVault=${offlineMeta.vaultBackupTradesCount} trades, liveSupabase=OFFLINE_UNCHECKED`
+        : ctx.health.latestBackup
+        ? `Latest remote backup: ${ctx.health.latestBackup.backup_label} (verified=${ctx.health.latestBackup.verified})`
+        : "No remote backup metadata returned",
     },
     {
       auditId: "audit_knowledge_bank_integrity",
       area: "DOCUMENTED_BUGS",
-      title: "Phase 12 Knowledge Bank Batch Sync & SHA-256 Audit",
-      verdict: !kbOk
-        ? "FAIL"
-        : !ctx.offlineOnly && kb?.persistenceBackend !== "SUPABASE_AND_DISK"
-        ? "DEGRADED"
-        : "PASS",
+      title: "Phase 12 Knowledge Bank Sync, Version History & SHA-256 Audit",
+      verdict: kbAuditVerdict,
       detail: kb
-        ? `${kb.counts.totalEntries} entries, ${kb.counts.totalVersionRecords} versions, ${kb.integrityAudit.verifiedCount} verified SHA-256, backend=${kb.persistenceBackend}.`
+        ? `${kb.counts.totalEntries} entries (${kb.integrityAudit.syntheticCheckpointEntriesCount ?? 0} synthetic-derived in local disk view), ${kb.counts.totalVersionRecords} versions, ${kb.integrityAudit.verifiedCount} verified SHA-256, incompleteVersionKeys=${kbIncompleteVersionsCount}, backend=${kb.persistenceBackend}.`
         : "Knowledge Bank report missing.",
       evidence: kb
-        ? `Corrupted=${kb.integrityAudit.corruptedCount}, writeMode=${kb.supabaseWriteMode}`
+        ? `Corrupted=${kb.integrityAudit.corruptedCount}, incompleteVersions=${kbIncompleteVersionsCount}, writeMode=${kb.supabaseWriteMode}`
         : "N/A",
     },
     {
@@ -2106,9 +2200,17 @@ export async function runCompleteSystemAudit(ctx: {
     (f) => f.verdict === "FAIL"
   )
     ? "FAIL"
-    : findings.some((f) => f.verdict === "DEGRADED")
+    : findings.some((f) => f.verdict === "DEGRADED" || f.verdict === "PARTIAL_PASS")
     ? "DEGRADED"
+    : findings.some((f) => f.verdict === "INSUFFICIENT_EVIDENCE")
+    ? "INSUFFICIENT_EVIDENCE"
     : "PASS";
+
+  const dataSourceStatus: SystemAuditReport["dataSourceStatus"] = ctx.offlineOnly
+    ? "OFFLINE_SYNTHETIC_FIXTURE"
+    : ctx.health.databaseConnected
+    ? "VERIFIED_LIVE"
+    : "UNAVAILABLE";
 
   return {
     auditedAt: new Date().toISOString(),
@@ -2118,6 +2220,44 @@ export async function runCompleteSystemAudit(ctx: {
       (overallVerdict !== "FAIL" ? 2 : 0),
     totalPhasesTarget: 13,
     databaseConnected: ctx.health.databaseConnected,
+    dataSourceStatus,
+    knowledgeBankPersistenceBackend: kb?.persistenceBackend ?? "OFFLINE_MEMORY",
+    syntheticTestStats: {
+      syntheticTradesCount: ctx.offlineOnly ? ctx.health.counts.tradeHistoryTotal : 24,
+      syntheticBackupsCount: ctx.offlineOnly ? ctx.health.counts.backupsTotal : 1,
+      note: "Deterministic 24-trade synthetic replay fixture used for zero-DB module isolation; Independent Validation AI preserves N>=25 threshold and honestly reports INSUFFICIENT_EVIDENCE at N=24.",
+    },
+    offlineSnapshotStats: {
+      vaultBackupTradesCount: offlineMeta.vaultBackupTradesCount,
+      vaultBackupFile: offlineMeta.vaultBackupFile,
+      knowledgeCheckpointEntriesCount: offlineMeta.knowledgeCheckpointEntriesCount,
+      syntheticContaminationEntriesCount: offlineMeta.syntheticContaminationEntriesCount,
+      note:
+        offlineMeta.syntheticContaminationEntriesCount > 0
+          ? `Local knowledge checkpoint contains ${offlineMeta.knowledgeCheckpointEntriesCount} entries (${offlineMeta.syntheticContaminationEntriesCount} synthetic-derived keys not present in Supabase). Offline runs are now isolated from writing to backups/knowledge_bank_checkpoint.json.`
+          : "Local vault & KB snapshots isolated from synthetic replay runs.",
+    },
+    liveDatabaseStatus: {
+      connected: ctx.health.databaseConnected,
+      statusLabel: ctx.offlineOnly
+        ? "OFFLINE"
+        : ctx.health.databaseConnected
+        ? "VERIFIED_LIVE"
+        : "UNAVAILABLE",
+      verifiedTradesCount: ctx.health.databaseConnected
+        ? ctx.health.counts.tradeHistoryTotal
+        : null,
+      verifiedBackupsCount: ctx.health.databaseConnected
+        ? ctx.health.counts.backupsTotal
+        : null,
+      knowledgeBankEntriesCount:
+        ctx.health.databaseConnected && kb?.databaseConnected ? kb.counts.totalEntries : null,
+      note: ctx.offlineOnly
+        ? "Live Supabase is intentionally not queried in OFFLINE_ONLY mode; synthetic stats above do not represent production counts."
+        : ctx.health.databaseConnected
+        ? "Live Supabase read-only queries verified."
+        : "Live Supabase unreachable in current runtime.",
+    },
     protectedTablesCount: PROTECTED_SUPABASE_TABLES.length,
     protectedTablesVerified: protectedOk,
     backupsTotal: ctx.health.counts.backupsTotal,
@@ -2136,50 +2276,65 @@ export async function runCompleteSystemAudit(ctx: {
         issueKey: "KB_SEQUENTIAL_UPSERT_TIMEOUT",
         status: "FIXED",
         summary:
-          "Replaced 104 sequential Supabase round-trips with 2 chunked batch upserts; 52/52 entries verified in production Supabase.",
+          "Replaced 104 sequential Supabase round-trips with chunked batch upserts; 52/52 remote entries verified with 64-char SHA-256.",
       },
       {
         issueKey: "KB_ORPHANED_VERSION_ROW_RECONCILED",
+        status: "MITIGATED",
+        summary:
+          "Zero-version entries heal on sync, while 5 existing Supabase keys (3 outdated rules at v2 and 2 research keys at v9/v10) still have unrecorded historical v1 rows that are honestly flagged and never fabricated.",
+      },
+      {
+        issueKey: "KB_SYNTHETIC_CHECKPOINT_ISOLATION",
+        status: "MITIGATED",
+        summary:
+          "OFFLINE_ONLY runs no longer write synthetic replay keys into backups/knowledge_bank_checkpoint.json (explaining 67 local vs 52 remote entries without overwriting existing knowledge).",
+      },
+      {
+        issueKey: "AUDIT_VERDICT_INSUFFICIENT_EVIDENCE_ROLLUP",
         status: "FIXED",
         summary:
-          "Added missing-version reconciliation so aborted v1 rows (kb_lesson_lesson_2886772733) automatically heal on sync.",
+          "System Audit overallVerdict and labVerdict now propagate INSUFFICIENT_EVIDENCE and PARTIAL_PASS instead of rolling them up to PASS, while preserving N>=25 validation thresholds.",
       },
       {
         issueKey: "LEARNING_AI_PROFITABLE_NOISE_FALSE_POSITIVE",
         status: "FIXED",
         summary:
-          "Phase 13 unseen synthetic testing (seed 13101) caught detectRecurringMistakesFromExperiences using && instead of ||, which flagged profitable 50/50 noise (+$15 PnL) as a mistake; fixed to require losses >= 2 AND (negative PnL or losses > wins).",
+          "Phase 13 unseen synthetic testing (seed 13101) caught detectRecurringMistakesFromExperiences using && instead of ||; fixed to require losses >= 2 AND (negative PnL or losses > wins).",
       },
       {
         issueKey: "MARKET_RESEARCH_OFFLINE_CLIENT_LEAK",
         status: "FIXED",
         summary:
-          "Phase 13 offline testing caught runMarketResearchAi instantiating a Supabase client even during offline replay; added offlineOnly guard for strict 0-DB offline isolation.",
+          "Added offlineOnly guard in runMarketResearchAi for strict 0-DB offline isolation.",
       },
       {
         issueKey: "SUPABASE_NANO_DISK_IO_PROTECTION",
         status: "MITIGATED",
         summary:
-          "Canonical 60s snapshot cache + single-flight dedupeInFlight + in-memory filtering prevents redundant DB IO.",
+          "60s cache + single-flight dedupeInFlight reduces frontend DB load, but signals (172k+ rows) lacks a standalone (created_at DESC) index and worker_logs (24k+ rows) has no archival pruning; non-destructive DB plan prepared pending owner approval.",
       },
       {
         issueKey: "LOCAL_SERVICE_ROLE_SANDBOX_ENV",
         status: "ENVIRONMENT_LIMITATION",
         summary:
-          "Local sandbox omits SUPABASE_SERVICE_ROLE_KEY (using DISK_FALLBACK locally), while Vercel production holds full service role access.",
-      },
-      {
-        issueKey: "SANDBOX_HEADLESS_BROWSER_ABSENT",
-        status: "ENVIRONMENT_LIMITATION",
-        summary:
-          "No Chromium/Playwright binary installed in sandbox; SVG/UI bundle presence verified via TypeScript, Next build & chunk inspection.",
+          "Local sandbox omits SUPABASE_SERVICE_ROLE_KEY (offline/read-only locally), while Vercel production holds full service role access.",
       },
     ],
     limitations: [
       "Audit checks runtime contracts, data protection policies, and live/offline module outputs without mutating trading execution tables.",
+      ...(insufficientModules.length > 0
+        ? [
+            `Module(s) returning INSUFFICIENT_EVIDENCE (${insufficientModules
+              .map((m) => m.moduleId)
+              .join(", ")}) reflect genuine sample thresholds (e.g. N=24 synthetic trades < N=25 minimum) and are never forced to PASS.`,
+          ]
+        : []),
       ...(ctx.health.databaseConnected
         ? []
-        : ["Database is offline in current context; live Supabase table connectivity untested in this run."]),
+        : [
+            "Live Supabase is offline/unchecked in OFFLINE_ONLY mode; synthetic fixture counts (24 trades / 1 backup) are distinct from production Supabase records.",
+          ]),
     ],
   };
 }
@@ -3529,11 +3684,17 @@ export async function runAiIntelligenceTestingLab(
       const passOff = offlineTests.filter((o) => o.verdict === "PASS").length;
       const labVerdict: IntelligenceTestVerdict =
         moduleTests.some((m) => m.verdict === "FAIL") ||
-        offlineTests.some((o) => o.verdict === "FAIL")
+        offlineTests.some((o) => o.verdict === "FAIL") ||
+        systemAudit.overallVerdict === "FAIL"
           ? "FAIL"
-          : moduleTests.some((m) => m.verdict === "DEGRADED") ||
+          : moduleTests.some((m) => m.verdict === "DEGRADED" || m.verdict === "PARTIAL_PASS") ||
+            offlineTests.some((o) => o.verdict === "DEGRADED" || o.verdict === "PARTIAL_PASS") ||
             systemAudit.overallVerdict === "DEGRADED"
           ? "DEGRADED"
+          : moduleTests.some((m) => m.verdict === "INSUFFICIENT_EVIDENCE") ||
+            offlineTests.some((o) => o.verdict === "INSUFFICIENT_EVIDENCE") ||
+            systemAudit.overallVerdict === "INSUFFICIENT_EVIDENCE"
+          ? "INSUFFICIENT_EVIDENCE"
           : "PASS";
       persistedHistory = appendLabHistory(
         {

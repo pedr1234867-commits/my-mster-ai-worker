@@ -1160,6 +1160,53 @@ async function persistChangesToSupabase(
   }
 }
 
+export function isSyntheticReplayKnowledgeEntry(entry: {
+  knowledgeKey: string;
+  summary: string;
+  evidenceReferences?: Array<{ refId?: string }>;
+}): boolean {
+  const key = String(entry.knowledgeKey || "").toLowerCase();
+  const summary = String(entry.summary || "");
+  if (
+    key.startsWith("kb_lesson_lesson_8800") ||
+    key.includes("offline_sim_f") ||
+    key.includes("sim_weak_var_trending")
+  ) {
+    return true;
+  }
+  if (summary.includes("Educational replay observation") || summary.includes("#8800")) {
+    return true;
+  }
+  return Array.isArray(entry.evidenceReferences) &&
+    entry.evidenceReferences.some((r) => {
+      const refId = String(r.refId || "");
+      return (
+        refId.includes("8800") ||
+        refId.includes("offline_sim_") ||
+        refId.includes("WEAK-VAR-TRENDING")
+      );
+    });
+}
+
+export function computeMissingVersionNumbers(
+  entry: Pick<KnowledgeBankEntry, "currentVersion" | "versionHistory">,
+  source: "SUPABASE" | "DISK" = "DISK"
+): number[] {
+  const present = new Set(
+    (entry.versionHistory || []).map((v) => Number(v.versionNumber)).filter((n) => n >= 1)
+  );
+  const current = Math.max(1, Number(entry.currentVersion || 1));
+  const windowStart =
+    source === "SUPABASE" ? 1 : Math.max(1, current - 25 + 1);
+  const missing: number[] = [];
+  for (let v = windowStart; v <= current; v += 1) {
+    if (!present.has(v)) {
+      missing.push(v);
+    }
+  }
+  return missing;
+}
+
 export function buildKnowledgeBankReportFromEntries(input: {
   entries: KnowledgeBankEntry[];
   syncStats: KnowledgeBankSyncStats;
@@ -1264,6 +1311,24 @@ export function buildKnowledgeBankReportFromEntries(input: {
     combinedText.includes(term)
   );
 
+  const versionSource: "SUPABASE" | "DISK" = databaseConnected ? "SUPABASE" : "DISK";
+  const incompleteVersionKeys = entries
+    .map((e) => {
+      const missingVersions = computeMissingVersionNumbers(e, versionSource);
+      return {
+        knowledgeKey: e.knowledgeKey,
+        currentVersion: e.currentVersion,
+        presentVersions: (e.versionHistory || [])
+          .map((v) => v.versionNumber)
+          .sort((a, b) => a - b),
+        missingVersions,
+      };
+    })
+    .filter((item) => item.missingVersions.length > 0);
+  const syntheticCheckpointEntriesCount = entries.filter((e) =>
+    isSyntheticReplayKnowledgeEntry(e)
+  ).length;
+
   return {
     generatedAt: new Date().toISOString(),
     retrievalLatencyMs: Math.max(1, Date.now() - startedAt),
@@ -1330,10 +1395,23 @@ export function buildKnowledgeBankReportFromEntries(input: {
       antiDeleteTriggersProtected: true,
       backupCompatible: true,
       lastDiskCheckpointAt,
+      incompleteVersionHistoryCount: incompleteVersionKeys.length,
+      incompleteVersionKeys,
+      syntheticCheckpointEntriesCount,
       notes: [
         "Every entry carries canonical SHA-256 verification & immutable version history.",
         "Verified knowledge cannot be silently overwritten by unverified or weaker claims.",
         "Protected by PostgreSQL anti-delete triggers & included in Phase 1/12 recoverable backups.",
+        ...(incompleteVersionKeys.length > 0
+          ? [
+              `Detected ${incompleteVersionKeys.length} knowledge key(s) with unrecorded historical version gaps (not fabricated).`,
+            ]
+          : []),
+        ...(syntheticCheckpointEntriesCount > 0
+          ? [
+              `Disk checkpoint includes ${syntheticCheckpointEntriesCount} synthetic replay-derived key(s) segregated from live Supabase entries.`,
+            ]
+          : []),
       ],
     },
     entries: sliced,
@@ -1630,7 +1708,12 @@ export async function runPermanentKnowledgeBank(
       persistedToSupabase = await persistChangesToSupabase(sb, supabaseSyncQueue);
     }
 
-    const writtenPath = writeCheckpointToDisk(merged.entries, injected.checkpointFilePath);
+    // Never contaminate the shared production disk checkpoint during OFFLINE_ONLY runs
+    // unless an explicit isolated checkpointFilePath was provided (e.g. offline test temp files).
+    const shouldWriteDiskCheckpoint = !useOfflineOnly || Boolean(injected.checkpointFilePath);
+    const writtenPath = shouldWriteDiskCheckpoint
+      ? writeCheckpointToDisk(merged.entries, injected.checkpointFilePath)
+      : null;
     const lastDiskCheckpointAt = writtenPath
       ? new Date().toISOString()
       : diskSnap?.savedAt ?? null;
@@ -1638,7 +1721,7 @@ export async function runPermanentKnowledgeBank(
     const persistenceBackend: PermanentKnowledgeBankReport["persistenceBackend"] =
       sbEntries !== null && persistedToSupabase
         ? "SUPABASE_AND_DISK"
-        : writtenPath || diskSnap
+        : writtenPath || (diskSnap && !useOfflineOnly)
         ? "DISK_FALLBACK"
         : "OFFLINE_MEMORY";
 

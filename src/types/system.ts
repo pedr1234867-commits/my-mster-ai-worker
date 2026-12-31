@@ -2551,6 +2551,14 @@ export interface PermanentKnowledgeBankReport {
     antiDeleteTriggersProtected: boolean;
     backupCompatible: boolean;
     lastDiskCheckpointAt: string | null;
+    incompleteVersionHistoryCount?: number;
+    incompleteVersionKeys?: Array<{
+      knowledgeKey: string;
+      currentVersion: number;
+      presentVersions: number[];
+      missingVersions: number[];
+    }>;
+    syntheticCheckpointEntriesCount?: number;
     notes: string[];
   };
   entries: KnowledgeBankEntry[];
@@ -2676,6 +2684,33 @@ export interface SystemAuditReport {
   phasesVerifiedCount: number;
   totalPhasesTarget: number;
   databaseConnected: boolean;
+  dataSourceStatus?:
+    | "VERIFIED_LIVE"
+    | "OFFLINE_SYNTHETIC_FIXTURE"
+    | "OFFLINE_VAULT_SNAPSHOT"
+    | "STALE"
+    | "UNAVAILABLE";
+  knowledgeBankPersistenceBackend?: "SUPABASE_AND_DISK" | "DISK_FALLBACK" | "OFFLINE_MEMORY";
+  syntheticTestStats?: {
+    syntheticTradesCount: number;
+    syntheticBackupsCount: number;
+    note: string;
+  };
+  offlineSnapshotStats?: {
+    vaultBackupTradesCount: number;
+    vaultBackupFile: string | null;
+    knowledgeCheckpointEntriesCount: number;
+    syntheticContaminationEntriesCount: number;
+    note: string;
+  };
+  liveDatabaseStatus?: {
+    connected: boolean;
+    statusLabel: "VERIFIED_LIVE" | "OFFLINE" | "STALE" | "UNAVAILABLE";
+    verifiedTradesCount: number | null;
+    verifiedBackupsCount: number | null;
+    knowledgeBankEntriesCount: number | null;
+    note: string;
+  };
   protectedTablesCount: number;
   protectedTablesVerified: boolean;
   backupsTotal: number;
