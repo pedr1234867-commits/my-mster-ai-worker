@@ -21,6 +21,7 @@ import type {
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import MemoryAiResearchPanel from "@/components/MemoryAiResearchPanel";
 import MarketResearchAiPanel from "@/components/MarketResearchAiPanel";
+import CriticAiPanel from "@/components/CriticAiPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -134,6 +135,24 @@ const NEURAL_PATHS: Array<{
     dur: "3.9s",
     delay: "0.5s",
   },
+  // Direct Critic AI <-> Memory AI neural bridge
+  {
+    id: "p14",
+    d: "M 352 92 Q 200 22 48 92",
+    stroke: "#fbbf24",
+    particleColor: "#34d399",
+    dur: "3.6s",
+    delay: "0.3s",
+  },
+  // Direct Critic AI <-> Market Research AI neural bridge
+  {
+    id: "p15",
+    d: "M 352 92 C 265 180, 155 215, 52 232",
+    stroke: "#fbbf24",
+    particleColor: "#22d3ee",
+    dur: "4.1s",
+    delay: "0.8s",
+  },
   {
     id: "p12",
     d: "M 200 165 Q 285 205 348 232",
@@ -161,7 +180,7 @@ const CORTICAL_NODES: Array<{
   // Outer satellite module anchors
   { cx: 48, cy: 92, r: 5.5, color: "#34d399", label: "Memory AI (LIVE)" },
   { cx: 52, cy: 232, r: 5.5, color: "#22d3ee", label: "Research AI (LIVE)" },
-  { cx: 352, cy: 92, r: 4.5, color: "#fbbf24", label: "Critic AI" },
+  { cx: 352, cy: 92, r: 5.5, color: "#fbbf24", label: "Critic AI (LIVE)" },
   { cx: 348, cy: 232, r: 4.5, color: "#22d3ee", label: "AI Council" },
 ];
 
@@ -399,7 +418,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
               {/* Animated Interconnected Neural Pathways & Moving Signal Particles */}
               {NEURAL_PATHS.map((np) => {
                 const isActiveConduit =
-                  np.id === "p9" || np.id === "p10" || np.id === "p13";
+                  np.id === "p9" ||
+                  np.id === "p10" ||
+                  np.id === "p11" ||
+                  np.id === "p13" ||
+                  np.id === "p14" ||
+                  np.id === "p15";
                 return (
                   <g key={np.id}>
                     <path
@@ -756,7 +780,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            3 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI) · 5 Upcoming Modules Clearly Labeled
+            4 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI) · 4 Upcoming Modules Clearly Labeled
           </span>
         </div>
 
@@ -765,6 +789,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             const isActive = slot.status === "ACTIVE_READ_ONLY";
             const isMemoryAi = slot.id === "MEMORY_AI";
             const isMarketResearchAi = slot.id === "MARKET_RESEARCH_AI";
+            const isCriticAi = slot.id === "CRITIC_AI";
             return (
               <div
                 key={slot.id}
@@ -773,6 +798,8 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                     ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
                     : isMarketResearchAi
                     ? "bg-cyan-500/10 border-cyan-400/50 shadow-lg shadow-cyan-500/10"
+                    : isCriticAi
+                    ? "bg-amber-400/15 border-amber-400/55 shadow-lg shadow-amber-400/10"
                     : isActive
                     ? "bg-amber-400/10 border-amber-400/40"
                     : "bg-[#070b16]/85 border-slate-800/90"
@@ -784,14 +811,18 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   </span>
                   <span
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-extrabold ${
-                      isMarketResearchAi
+                      isCriticAi
+                        ? "bg-amber-400/20 text-amber-300 border border-amber-400/45"
+                        : isMarketResearchAi
                         ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
                         : isActive
                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                         : "bg-slate-800 text-cyan-300 border border-slate-700"
                     }`}
                   >
-                    {isMarketResearchAi
+                    {isCriticAi
+                      ? "ACTIVE · PHASE 5"
+                      : isMarketResearchAi
                       ? "ACTIVE · PHASE 4"
                       : isMemoryAi
                       ? "ACTIVE · PHASE 3"
@@ -817,6 +848,9 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
       {/* PHASE 4: MARKET RESEARCH AI PANEL (Connected Read-Only to Master Brain & Memory AI) */}
       <MarketResearchAiPanel selectedSymbol={selectedSymbol} />
+
+      {/* PHASE 5: ADVANCED CRITIC AI PANEL (Independent Audit of Master Brain, Memory AI, Market Research AI & Simulations) */}
+      <CriticAiPanel selectedSymbol={selectedSymbol} />
     </section>
   );
 }

@@ -5,6 +5,7 @@ import {
 } from "@/lib/cognitiveMemory";
 import { runMemoryAiResearch } from "@/lib/memoryAi";
 import { runMarketResearchAi } from "@/lib/marketResearchAi";
+import { runCriticAiAudit } from "@/lib/criticAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   MasterBrainOverview,
@@ -61,16 +62,23 @@ export async function getMasterBrainOverview(
 ): Promise<MasterBrainOverview> {
   const startedAt = Date.now();
 
-  const [health, allMemory, briefing, memoryAiReport, marketResearchReport] =
-    await Promise.all([
-      getMemoryHealthReport(),
-      retrieveRelevantMemories({ limit: 200 }),
-      symbolFilter && symbolFilter !== "ALL"
-        ? runReadOnlyResearchBriefing(symbolFilter)
-        : Promise.resolve(null),
-      runMemoryAiResearch({ symbol: symbolFilter, limit: 50 }),
-      runMarketResearchAi({ symbol: symbolFilter, limit: 50 }),
-    ]);
+  const [
+    health,
+    allMemory,
+    briefing,
+    memoryAiReport,
+    marketResearchReport,
+    criticReport,
+  ] = await Promise.all([
+    getMemoryHealthReport(),
+    retrieveRelevantMemories({ limit: 200 }),
+    symbolFilter && symbolFilter !== "ALL"
+      ? runReadOnlyResearchBriefing(symbolFilter)
+      : Promise.resolve(null),
+    runMemoryAiResearch({ symbol: symbolFilter, limit: 50 }),
+    runMarketResearchAi({ symbol: symbolFilter, limit: 50 }),
+    runCriticAiAudit({ symbol: symbolFilter, limit: 200 }),
+  ]);
 
   const effectiveBriefing: MasterBrainResearchBriefing = briefing ?? {
     queriedAt: allMemory.queriedAt,
@@ -194,6 +202,23 @@ export async function getMasterBrainOverview(
         marketResearchReport.profitProtectionResearch.currentPolicyObserved
           .unreachablePct,
       retrievalLatencyMs: marketResearchReport.retrievalLatencyMs,
+    },
+    criticSummary: {
+      status: "ACTIVE_READ_ONLY",
+      overallConfidenceScore: criticReport.overallResearchConfidence.score,
+      confidenceBand: criticReport.overallResearchConfidence.band,
+      totalFindings: criticReport.findings.length,
+      criticalFindings: criticReport.findings.filter(
+        (f) => f.severity === "CRITICAL"
+      ).length,
+      warnFindings: criticReport.findings.filter((f) => f.severity === "WARN")
+        .length,
+      baseTradeHashCoveragePct:
+        criticReport.coverageDistinction.baseTradeAndHashPct,
+      fullSignalLessonCoveragePct:
+        criticReport.coverageDistinction.fullEndToEndProvenancePct,
+      simulationWeaknessesCount: criticReport.simulationWeaknesses.length,
+      retrievalLatencyMs: criticReport.retrievalLatencyMs,
     },
   };
 }

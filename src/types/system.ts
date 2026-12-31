@@ -722,6 +722,18 @@ export interface MasterBrainOverview {
     profitLockUnreachablePct: number;
     retrievalLatencyMs: number;
   };
+  criticSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    overallConfidenceScore: number;
+    confidenceBand: "LOW" | "MODERATE" | "HIGH";
+    totalFindings: number;
+    criticalFindings: number;
+    warnFindings: number;
+    baseTradeHashCoveragePct: number;
+    fullSignalLessonCoveragePct: number;
+    simulationWeaknessesCount: number;
+    retrievalLatencyMs: number;
+  };
 }
 
 // ============================================================================
@@ -1030,6 +1042,126 @@ export interface MarketResearchReport {
   };
   samples: MarketResearchExperienceSample[];
 }
+
+// ============================================================================
+// PHASE 5 — ADVANCED CRITIC AI (Independent Read-Only Audit & Skeptic Engine)
+// ============================================================================
+export type CriticTargetModule =
+  | "MASTER_AI_BRAIN"
+  | "MEMORY_AI"
+  | "MARKET_RESEARCH_AI"
+  | "OFFLINE_SIMULATIONS";
+
+export type CriticFindingCategory =
+  | "LOGICAL_ERROR"
+  | "CONTRADICTION"
+  | "UNSUPPORTED_ASSUMPTION"
+  | "OVERCONFIDENCE_BIAS"
+  | "CONFIRMATION_BIAS"
+  | "INCOMPLETE_DATA"
+  | "OUTDATED_OBSERVATION"
+  | "INSUFFICIENT_SAMPLE"
+  | "SIMULATION_WEAKNESS";
+
+export interface CriticScoreFactor {
+  factor: string;
+  delta: number;
+  reason: string;
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface CriticModuleReview {
+  moduleId: CriticTargetModule;
+  moduleName: string;
+  score: number;
+  band: "LOW" | "MODERATE" | "HIGH";
+  findingsCount: number;
+  summary: string;
+  scoreBreakdown: CriticScoreFactor[];
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface CriticFinding {
+  findingId: string;
+  targetModule: CriticTargetModule;
+  category: CriticFindingCategory;
+  severity: "CRITICAL" | "WARN" | "INFO";
+  title: string;
+  detectedIssue: string;
+  alternativeExplanation: string;
+  counterevidenceTickets: number[];
+  counterevidenceSummary: string;
+  epistemicTag: MemoryEpistemicTag;
+  confidenceImpactPoints: number;
+}
+
+export interface CriticSimulationWeakness {
+  scenarioId: string;
+  title: string;
+  flawSummary: string;
+  unverifiedAssumptions: string[];
+  caveat: string;
+  epistemicTag: "UNCERTAIN_HYPOTHESIS";
+}
+
+export interface CriticCoverageDistinction {
+  totalExperiences: number;
+  baseTradeAndHashCount: number;
+  baseTradeAndHashPct: number;
+  fullSignalLinkageCount: number;
+  fullSignalLinkagePct: number;
+  fullLessonLinkageCount: number;
+  fullLessonLinkagePct: number;
+  fullEndToEndProvenanceCount: number;
+  fullEndToEndProvenancePct: number;
+  missingSignalIdTickets: number[];
+  reconciliationNote: string;
+  epistemicTag: "VERIFIED_FACT";
+}
+
+export interface CriticCounterevidenceChallenge {
+  challengeId: string;
+  claimSource: string;
+  claimStatement: string;
+  supportingTickets: number[];
+  counterevidenceTickets: number[];
+  alternativeHypothesis: string;
+  verdict: string;
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface CriticAiQuery {
+  symbol?: string;
+  targetModule?: CriticTargetModule;
+  limit?: number;
+}
+
+export interface CriticAiReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_CRITIC";
+  demoModeLocked: boolean;
+  databaseConnected: boolean;
+  criticDisclaimer: string;
+  query: CriticAiQuery;
+  overallResearchConfidence: {
+    score: number;
+    band: "LOW" | "MODERATE" | "HIGH";
+    explanation: string;
+  };
+  coverageDistinction: CriticCoverageDistinction;
+  moduleReviews: CriticModuleReview[];
+  findings: CriticFinding[];
+  counterevidenceChallenges: CriticCounterevidenceChallenge[];
+  simulationWeaknesses: CriticSimulationWeakness[];
+  epistemicBreakdown: {
+    verifiedFactsCount: number;
+    aiInterpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+}
+
 
 
 

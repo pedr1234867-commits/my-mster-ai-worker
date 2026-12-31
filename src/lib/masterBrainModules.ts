@@ -39,11 +39,11 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
   {
     id: "CRITIC_AI",
     name: "Critic AI",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 5 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future pre-trade & post-trade historical mistake auditor stress-testing setups against recorded loss signatures.",
-    integrationContract: "Consumes mk_mentality_lessons + LOSS_RULE records [Interface Ready]",
+      "Independent read-only skeptic auditing Master Brain, Memory AI, Market Research AI, and offline simulations for bias, contradictions, and evidence gaps.",
+    integrationContract: "GET /api/brain/critic -> runCriticAiAudit()",
     accentColor: "gold",
   },
   {
