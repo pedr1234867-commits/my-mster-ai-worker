@@ -8,6 +8,7 @@ import { runMarketResearchAi } from "@/lib/marketResearchAi";
 import { runCriticAiAudit } from "@/lib/criticAi";
 import { runStrategyResearchAi } from "@/lib/strategyResearchAi";
 import { runSimulationAi } from "@/lib/simulationAi";
+import { runLearningAiResearch } from "@/lib/learningAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   invalidateCachePrefixes,
@@ -16,6 +17,7 @@ import {
 } from "@/lib/resilienceEngine";
 import type {
   CriticAiReport,
+  LearningAiReport,
   MarketResearchReport,
   MasterBrainOverview,
   MasterBrainResearchBriefing,
@@ -526,6 +528,77 @@ export async function getMasterBrainOverview(
       }
       const simulationReport = simRes.value;
 
+      const fallbackLearningReport: LearningAiReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_LEARNING_RESEARCH",
+        researchMode: "LIVE_AND_SYNTHETIC",
+        demoModeLocked: true,
+        databaseConnected: health.databaseConnected,
+        autoActivationBlocked: true,
+        query: { symbol: symbolFilter, researchMode: "LIVE_AND_SYNTHETIC", syntheticSeed: 8080, limit: 200 },
+        overallAssessment: {
+          evidenceScore: 0,
+          uncertaintyScore: 100,
+          knowledgeFreshnessPct: 0,
+          confidenceBand: "LOW",
+          summary: "Learning AI temporarily isolated.",
+        },
+        recurringMistakes: [],
+        contradictoryObservations: [],
+        outdatedKnowledge: [],
+        proposedLessons: [],
+        unseenSyntheticTests: [],
+        integratedModules: {
+          masterBrain: { available: false, tradesIndexed: 0, integrityPassedCount: 0, note: "Isolated fallback." },
+          memoryAi: { available: false, episodicCount: 0, traceabilityCoveragePct: 0, qualityIssuesCount: 0, note: "Isolated fallback." },
+          marketResearchAi: { available: false, dominantRegime: "UNCERTAIN", profitLockUnreachablePct: 0, note: "Isolated fallback." },
+          criticAi: { available: false, confidenceScore: 0, confidenceBand: "LOW", findingsCount: 0, note: "Isolated fallback." },
+          strategyResearchAi: { available: false, hypothesesCount: 0, contradictionsCount: 0, biasWarningsCount: 0, note: "Isolated fallback." },
+          simulationAi: { available: false, reliabilityScore: 0, weaknessesCount: 0, stressTestsSurvived: 0, stressTestsTotal: 0, note: "Isolated fallback." },
+          crossModuleSynthesis: "Learning AI temporarily isolated.",
+        },
+        readOnlyReport: {
+          reportId: "learning_isolated_fallback",
+          title: "Learning AI (Isolated Fallback)",
+          generatedAt: new Date().toISOString(),
+          autoActivationBlocked: true,
+          nonActionableGuardrailPassed: true,
+          forbiddenTermsChecked: [],
+          executiveSummary: "Learning AI temporarily isolated.",
+          sections: [],
+        },
+        epistemicBreakdown: {
+          verifiedFactsCount: 0,
+          interpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback.",
+        },
+      };
+
+      const learnRes = await runIsolatedModule(
+        "LEARNING_AI",
+        8_000,
+        () =>
+          runLearningAiResearch(
+            { symbol: symbolFilter, limit: 200 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport,
+              marketReport: marketResearchReport,
+              criticReport,
+              strategyReport: strategyResearchReport,
+              simulationReport,
+            }
+          ),
+        fallbackLearningReport
+      );
+      if (!learnRes.ok && learnRes.error) {
+        degradedModules.push({ module: "LEARNING_AI", error: learnRes.error });
+      }
+      const learningReport = learnRes.value;
+
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
     string,
@@ -699,6 +772,24 @@ export async function getMasterBrainOverview(
       retrievalLatencyMs: simulationReport.retrievalLatencyMs,
     },
     simulationReport,
+    learningSummary: {
+      status: "ACTIVE_READ_ONLY",
+      recurringMistakesCount: learningReport.recurringMistakes.length,
+      contradictionsCount: learningReport.contradictoryObservations.length,
+      outdatedKnowledgeCount: learningReport.outdatedKnowledge.length,
+      proposedLessonsCount: learningReport.proposedLessons.length,
+      overallEvidenceScore: learningReport.overallAssessment.evidenceScore,
+      overallUncertaintyScore: learningReport.overallAssessment.uncertaintyScore,
+      unseenSyntheticTestsPassed: learningReport.unseenSyntheticTests.filter(
+        (t) => t.passed
+      ).length,
+      unseenSyntheticTestsTotal: learningReport.unseenSyntheticTests.length,
+      autoActivationBlocked: true,
+      nonActionableGuardrailPassed:
+        learningReport.readOnlyReport.nonActionableGuardrailPassed,
+      retrievalLatencyMs: learningReport.retrievalLatencyMs,
+    },
+    learningReport,
   };
     }
   );

@@ -25,6 +25,7 @@ import MarketResearchAiPanel from "@/components/MarketResearchAiPanel";
 import CriticAiPanel from "@/components/CriticAiPanel";
 import StrategyResearchAiPanel from "@/components/StrategyResearchAiPanel";
 import SimulationAiPanel from "@/components/SimulationAiPanel";
+import LearningAiPanel from "@/components/LearningAiPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -224,6 +225,39 @@ const NEURAL_PATHS: Array<{
     dur: "4.0s",
     delay: "1.0s",
   },
+  // Learning AI (LIVE) neural conduits
+  {
+    id: "p24",
+    d: "M 200 165 Q 200 100 200 42",
+    stroke: "#34d399",
+    particleColor: "#34d399",
+    dur: "2.8s",
+    delay: "0.1s",
+  },
+  {
+    id: "p25",
+    d: "M 200 42 Q 115 48 48 92",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "3.4s",
+    delay: "0.5s",
+  },
+  {
+    id: "p26",
+    d: "M 200 42 Q 285 48 352 92",
+    stroke: "#fbbf24",
+    particleColor: "#34d399",
+    dur: "3.3s",
+    delay: "0.7s",
+  },
+  {
+    id: "p27",
+    d: "M 200 42 C 265 110, 315 165, 336 230",
+    stroke: "#22d3ee",
+    particleColor: "#34d399",
+    dur: "3.9s",
+    delay: "0.9s",
+  },
   // Upcoming AI Council conduit
   {
     id: "p19",
@@ -250,6 +284,7 @@ const CORTICAL_NODES: Array<{
   { cx: 150, cy: 150, r: 4, color: "#fbbf24" },
   { cx: 250, cy: 155, r: 4, color: "#34d399" },
   // Outer satellite module anchors
+  { cx: 200, cy: 42, r: 5.5, color: "#34d399", label: "Learning AI (LIVE)" },
   { cx: 48, cy: 92, r: 5.5, color: "#34d399", label: "Memory AI (LIVE)" },
   { cx: 52, cy: 232, r: 5.5, color: "#22d3ee", label: "Research AI (LIVE)" },
   { cx: 352, cy: 92, r: 5.5, color: "#fbbf24", label: "Critic AI (LIVE)" },
@@ -572,7 +607,11 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   np.id === "p20" ||
                   np.id === "p21" ||
                   np.id === "p22" ||
-                  np.id === "p23";
+                  np.id === "p23" ||
+                  np.id === "p24" ||
+                  np.id === "p25" ||
+                  np.id === "p26" ||
+                  np.id === "p27";
                 return (
                   <g key={np.id}>
                     <path
@@ -935,7 +974,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            6 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI) · 2 Upcoming Modules Clearly Labeled
+            7 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI) · 1 Upcoming Module (AI Council)
           </span>
         </div>
 
@@ -947,11 +986,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             const isCriticAi = slot.id === "CRITIC_AI";
             const isStrategyResearchAi = slot.id === "STRATEGY_RESEARCH_AI";
             const isSimulationAi = slot.id === "SIMULATION_AI";
+            const isLearningAi = slot.id === "LEARNING_AI";
             return (
               <div
                 key={slot.id}
                 className={`rounded-xl p-3 border transition ${
-                  isMemoryAi || isSimulationAi
+                  isMemoryAi || isSimulationAi || isLearningAi
                     ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
                     : isMarketResearchAi
                     ? "bg-cyan-500/10 border-cyan-400/50 shadow-lg shadow-cyan-500/10"
@@ -979,7 +1019,9 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                         : "bg-slate-800 text-cyan-300 border border-slate-700"
                     }`}
                   >
-                    {isSimulationAi
+                    {isLearningAi
+                      ? "ACTIVE · PHASE 8"
+                      : isSimulationAi
                       ? "ACTIVE · PHASE 7"
                       : isStrategyResearchAi
                       ? "ACTIVE · PHASE 6"
@@ -1032,6 +1074,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
       {/* PHASE 7: ADVANCED SIMULATION AI PANEL (Offline Synthetic Monte Carlo & Perturbation Stress Lab) */}
       <SimulationAiPanel initialReport={overview?.simulationReport ?? null} />
+
+      {/* PHASE 8: ADVANCED LEARNING AI PANEL (Read-Only Evidence Evaluator, Contradiction & Decay Auditor) */}
+      <LearningAiPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.learningReport ?? null}
+      />
     </section>
   );
 }

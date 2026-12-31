@@ -70,11 +70,11 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
   {
     id: "LEARNING_AI",
     name: "Learning AI",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 8 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future adaptive pattern distiller promoting validated demo observations into long-term playbooks.",
-    integrationContract: "Reads/proposes ai_memory_long_term updates [Interface Ready]",
+      "Read-only evidence-based learning evaluator detecting recurring mistakes, contradictory observations, outdated knowledge, and unseen synthetic generalization without activating rules.",
+    integrationContract: "GET /api/brain/learning -> runLearningAiResearch()",
     accentColor: "emerald",
   },
   {

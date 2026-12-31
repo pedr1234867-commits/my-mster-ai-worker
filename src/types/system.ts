@@ -772,6 +772,21 @@ export interface MasterBrainOverview {
     retrievalLatencyMs: number;
   };
   simulationReport?: SimulationAiReport;
+  learningSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    recurringMistakesCount: number;
+    contradictionsCount: number;
+    outdatedKnowledgeCount: number;
+    proposedLessonsCount: number;
+    overallEvidenceScore: number;
+    overallUncertaintyScore: number;
+    unseenSyntheticTestsPassed: number;
+    unseenSyntheticTestsTotal: number;
+    autoActivationBlocked: true;
+    nonActionableGuardrailPassed: boolean;
+    retrievalLatencyMs: number;
+  };
+  learningReport?: LearningAiReport;
 }
 
 // ============================================================================
@@ -1687,6 +1702,214 @@ export interface SimulationAiReport {
     distinctionStatement: string;
   };
 }
+
+// ============================================================================
+// PHASE 8 — ADVANCED LEARNING AI (Read-Only Evidence-Based Learning & Audit)
+// ============================================================================
+
+export type LearningEpistemicCategory =
+  | "VERIFIED_FACT"
+  | "INTERPRETATION"
+  | "UNCERTAIN_HYPOTHESIS";
+
+export interface LearningRecurringMistake {
+  mistakeId: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  strategyName: string;
+  occurrenceCount: number;
+  winCount: number;
+  lossCount: number;
+  totalPnlUsd: number;
+  supportingTickets: number[];
+  counterexampleTickets: number[];
+  evidenceScore: number; // 0-100
+  uncertaintyScore: number; // 0-100 (higher = more uncertain)
+  epistemicCategory: LearningEpistemicCategory;
+  observedFact: string;
+  interpretation: string;
+  hypothesisCaveat: string;
+}
+
+export interface LearningContradictoryObservation {
+  contradictionId: string;
+  sourceModule:
+    | "MEMORY_AI"
+    | "MARKET_RESEARCH_AI"
+    | "CRITIC_AI"
+    | "STRATEGY_RESEARCH_AI"
+    | "SIMULATION_AI";
+  title: string;
+  evidenceA: string;
+  evidenceB: string;
+  affectedTickets: number[];
+  uncertaintyScore: number; // 0-100
+  epistemicCategory: LearningEpistemicCategory;
+  educationalNote: string;
+}
+
+export interface LearningOutdatedKnowledgeItem {
+  itemId: string;
+  sourceTable:
+    | "ai_memory_experiences"
+    | "ai_memory_long_term"
+    | "ai_memory_short_term"
+    | "mk_mentality_lessons";
+  label: string;
+  ageDays: number;
+  staleReason:
+    | "AGE_DECAY_STALE"
+    | "OUTCOME_REVERSAL_DRIFT"
+    | "MISSING_INDICATOR_PROVENANCE"
+    | "UNSPECIFIED_SESSION_CONTEXT";
+  lastObservedAt: string | null;
+  uncertaintyScore: number; // 0-100
+  epistemicCategory: LearningEpistemicCategory;
+  reviewNote: string;
+}
+
+export interface LearningProposedLesson {
+  lessonId: string;
+  title: string;
+  category:
+    | "RECURRING_MISTAKE_LESSON"
+    | "CONTRADICTION_AWARENESS"
+    | "KNOWLEDGE_DECAY_AUDIT"
+    | "RISK_GEOMETRY_OBSERVATION";
+  targetScope: string;
+  status: "PROPOSED_READ_ONLY_NEVER_ACTIVATED";
+  autoActivationBlocked: true;
+  epistemicCategory: LearningEpistemicCategory;
+  evidenceAssessment: {
+    supportingCount: number;
+    opposingCount: number;
+    evidenceScore: number; // 0-100
+    uncertaintyScore: number; // 0-100
+    wilson95WidthPct: number;
+    sampleAdequacy: "ADEQUATE" | "MODERATE" | "LOW_SAMPLE";
+  };
+  verifiedFactBasis: string;
+  educationalLessonText: string;
+  contradictionsAndLimitations: string;
+}
+
+export interface LearningSyntheticGeneralizationTest {
+  datasetId: string;
+  datasetLabel: string;
+  seed: number;
+  unseenSampleSize: number;
+  plantedMistakesExpected: number;
+  detectedMistakesCount: number;
+  plantedContradictionsExpected: number;
+  detectedContradictionsCount: number;
+  plantedOutdatedExpected: number;
+  detectedOutdatedCount: number;
+  noiseFalsePositivesCount: number;
+  calibrationScorePct: number;
+  overfitGapPct: number;
+  passed: boolean;
+  summary: string;
+}
+
+export interface LearningIntegratedModules {
+  masterBrain: {
+    available: boolean;
+    tradesIndexed: number;
+    integrityPassedCount: number;
+    note: string;
+  };
+  memoryAi: {
+    available: boolean;
+    episodicCount: number;
+    traceabilityCoveragePct: number;
+    qualityIssuesCount: number;
+    note: string;
+  };
+  marketResearchAi: {
+    available: boolean;
+    dominantRegime: MarketRegimeType;
+    profitLockUnreachablePct: number;
+    note: string;
+  };
+  criticAi: {
+    available: boolean;
+    confidenceScore: number;
+    confidenceBand: "LOW" | "MODERATE" | "HIGH";
+    findingsCount: number;
+    note: string;
+  };
+  strategyResearchAi: {
+    available: boolean;
+    hypothesesCount: number;
+    contradictionsCount: number;
+    biasWarningsCount: number;
+    note: string;
+  };
+  simulationAi: {
+    available: boolean;
+    reliabilityScore: number;
+    weaknessesCount: number;
+    stressTestsSurvived: number;
+    stressTestsTotal: number;
+    note: string;
+  };
+  crossModuleSynthesis: string;
+}
+
+export interface LearningReadOnlyReport {
+  reportId: string;
+  title: string;
+  generatedAt: string;
+  autoActivationBlocked: true;
+  nonActionableGuardrailPassed: boolean;
+  forbiddenTermsChecked: string[];
+  executiveSummary: string;
+  sections: Array<{
+    sectionTitle: string;
+    epistemicTag: LearningEpistemicCategory;
+    body: string;
+    evidenceRefs: string[];
+  }>;
+}
+
+export interface LearningAiQuery {
+  symbol?: string;
+  researchMode?: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  syntheticSeed?: number;
+  limit?: number;
+}
+
+export interface LearningAiReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_LEARNING_RESEARCH";
+  researchMode: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  demoModeLocked: true;
+  databaseConnected: boolean;
+  autoActivationBlocked: true;
+  query: LearningAiQuery;
+  overallAssessment: {
+    evidenceScore: number;
+    uncertaintyScore: number;
+    knowledgeFreshnessPct: number;
+    confidenceBand: "LOW" | "MODERATE" | "HIGH";
+    summary: string;
+  };
+  recurringMistakes: LearningRecurringMistake[];
+  contradictoryObservations: LearningContradictoryObservation[];
+  outdatedKnowledge: LearningOutdatedKnowledgeItem[];
+  proposedLessons: LearningProposedLesson[];
+  unseenSyntheticTests: LearningSyntheticGeneralizationTest[];
+  integratedModules: LearningIntegratedModules;
+  readOnlyReport: LearningReadOnlyReport;
+  epistemicBreakdown: {
+    verifiedFactsCount: number;
+    interpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+}
+
 
 
 
