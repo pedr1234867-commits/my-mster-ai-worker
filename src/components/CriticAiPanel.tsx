@@ -189,6 +189,18 @@ export default function CriticAiPanel({ selectedSymbol }: CriticAiPanelProps) {
             </strong>
           </span>
           <span>
+            Arithmetic Parity:{" "}
+            <strong
+              className={
+                report?.arithmeticConsistencyPassed
+                  ? "text-emerald-300"
+                  : "text-rose-300"
+              }
+            >
+              {report ? (report.arithmeticConsistencyPassed ? "PASS" : "FAIL") : "—"}
+            </strong>
+          </span>
+          <span>
             Latency:{" "}
             <strong className="text-slate-200">
               {report?.retrievalLatencyMs ?? "—"} ms
@@ -381,6 +393,39 @@ export default function CriticAiPanel({ selectedSymbol }: CriticAiPanelProps) {
               </div>
             ))}
           </div>
+
+          {report?.statisticalIntervals && report.statisticalIntervals.length > 0 && (
+            <div className="rounded-xl p-3.5 bg-[#070c18] border border-slate-800/90 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-cyan-300 font-mono">
+                  Wilson Score 95% Confidence Intervals (Statistical Uncertainty Calibration)
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {report.statisticalIntervals.filter((s) => s.statisticallyUncertain).length}/
+                  {report.statisticalIntervals.length} uncertain (&gt;=30pp width)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[180px] overflow-y-auto pr-1">
+                {report.statisticalIntervals.map((si, idx) => (
+                  <div
+                    key={`${si.sourceType}-${si.sourceLabel}-${idx}`}
+                    className="px-2.5 py-1.5 rounded bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 text-[10px] font-mono"
+                  >
+                    <span className="text-slate-200 truncate">
+                      [{si.sourceType}] {si.sourceLabel} (N={si.total})
+                    </span>
+                    <span
+                      className={
+                        si.statisticallyUncertain ? "text-amber-300 shrink-0" : "text-emerald-300 shrink-0"
+                      }
+                    >
+                      {si.observedWinRatePct}% · 95% CI [{si.wilson95LowPct}–{si.wilson95HighPct}%]
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -493,6 +538,56 @@ export default function CriticAiPanel({ selectedSymbol }: CriticAiPanelProps) {
             <Eye className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             {ep.policyNote}
           </p>
+
+          {report?.reasoningArchitecture && (
+            <div className="rounded-xl p-3 bg-[#070c18] border border-cyan-500/30 space-y-2 text-[11px]">
+              <div className="font-mono font-bold text-cyan-300">
+                Rule-Based Validation vs Independent AI Reasoning
+              </div>
+              <p className="text-slate-400">{report.reasoningArchitecture.distinctionNote}</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <div className="text-[10px] font-mono text-emerald-300 font-bold">
+                    RULE-BASED VALIDATION CHECKS
+                  </div>
+                  {report.reasoningArchitecture.ruleBasedChecks.map((rb, i) => (
+                    <div key={i} className="text-[10px] font-mono text-slate-300">
+                      <span className={rb.passed ? "text-emerald-300" : "text-rose-300"}>
+                        [{rb.passed ? "PASS" : "FAIL"}]
+                      </span>{" "}
+                      {rb.checkName}: <span className="text-slate-400">{rb.detail}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[10px] font-mono text-amber-300 font-bold">
+                    STATISTICAL &amp; AI REASONING AUDITS
+                  </div>
+                  {report.reasoningArchitecture.statisticalAndReasoningAudits.map((sa, i) => (
+                    <div key={i} className="text-[10px] font-mono text-slate-300">
+                      <strong className="text-amber-300">{sa.auditName}:</strong>{" "}
+                      <span className="text-slate-400">{sa.outcome}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {report?.infrastructureSafetyAdvisories &&
+            report.infrastructureSafetyAdvisories.length > 0 && (
+              <div className="rounded-xl p-3 bg-[#070c18] border border-slate-700 space-y-1.5 text-[11px]">
+                <div className="font-mono font-bold text-slate-300">
+                  Separate Execution-Layer Infrastructure Advisories (Out of Phase 5 Scope)
+                </div>
+                {report.infrastructureSafetyAdvisories.map((adv) => (
+                  <div key={adv.advisoryId} className="text-[10px] font-mono text-slate-400">
+                    <span className="text-amber-300">[{adv.subsystem}]</span>{" "}
+                    <strong className="text-slate-200">{adv.title}</strong> — {adv.detail}
+                  </div>
+                ))}
+              </div>
+            )}
         </div>
       )}
     </div>

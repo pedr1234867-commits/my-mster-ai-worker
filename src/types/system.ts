@@ -732,6 +732,8 @@ export interface MasterBrainOverview {
     baseTradeHashCoveragePct: number;
     fullSignalLessonCoveragePct: number;
     simulationWeaknessesCount: number;
+    arithmeticConsistencyPassed: boolean;
+    uncertainIntervalsCount: number;
     retrievalLatencyMs: number;
   };
 }
@@ -1130,6 +1132,43 @@ export interface CriticCounterevidenceChallenge {
   epistemicTag: MemoryEpistemicTag;
 }
 
+export interface CriticStatisticalInterval {
+  sourceLabel: string;
+  sourceType: "REGIME" | "SESSION" | "SEMANTIC_CLUSTER";
+  wins: number;
+  total: number;
+  observedWinRatePct: number;
+  wilson95LowPct: number;
+  wilson95HighPct: number;
+  ciWidthPct: number;
+  statisticallyUncertain: boolean;
+  reason: string;
+}
+
+export interface CriticReasoningArchitecture {
+  ruleBasedChecks: Array<{
+    checkName: string;
+    passed: boolean;
+    detail: string;
+  }>;
+  statisticalAndReasoningAudits: Array<{
+    auditName: string;
+    method: string;
+    outcome: string;
+  }>;
+  distinctionNote: string;
+}
+
+export interface CriticInfrastructureSafetyAdvisory {
+  advisoryId: string;
+  subsystem: "WORKER_CONCURRENCY" | "RAM_PEAK_STATE" | "PROFIT_LOCK_REACHABILITY";
+  severity: "WARN" | "INFO";
+  title: string;
+  detail: string;
+  affectsExecutionLayerOnly: true;
+  status: "UNRESOLVED_OUT_OF_PHASE_SCOPE";
+}
+
 export interface CriticAiQuery {
   symbol?: string;
   targetModule?: CriticTargetModule;
@@ -1149,11 +1188,15 @@ export interface CriticAiReport {
     band: "LOW" | "MODERATE" | "HIGH";
     explanation: string;
   };
+  arithmeticConsistencyPassed: boolean;
   coverageDistinction: CriticCoverageDistinction;
+  statisticalIntervals: CriticStatisticalInterval[];
   moduleReviews: CriticModuleReview[];
   findings: CriticFinding[];
   counterevidenceChallenges: CriticCounterevidenceChallenge[];
   simulationWeaknesses: CriticSimulationWeakness[];
+  reasoningArchitecture: CriticReasoningArchitecture;
+  infrastructureSafetyAdvisories: CriticInfrastructureSafetyAdvisory[];
   epistemicBreakdown: {
     verifiedFactsCount: number;
     aiInterpretationsCount: number;

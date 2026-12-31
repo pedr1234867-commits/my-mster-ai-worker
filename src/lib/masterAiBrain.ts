@@ -218,6 +218,10 @@ export async function getMasterBrainOverview(
       fullSignalLessonCoveragePct:
         criticReport.coverageDistinction.fullEndToEndProvenancePct,
       simulationWeaknessesCount: criticReport.simulationWeaknesses.length,
+      arithmeticConsistencyPassed: criticReport.arithmeticConsistencyPassed,
+      uncertainIntervalsCount: criticReport.statisticalIntervals.filter(
+        (s) => s.statisticallyUncertain
+      ).length,
       retrievalLatencyMs: criticReport.retrievalLatencyMs,
     },
   };

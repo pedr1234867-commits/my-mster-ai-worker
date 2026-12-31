@@ -11,20 +11,36 @@ import type {
   CriticCounterevidenceChallenge,
   CriticCoverageDistinction,
   CriticFinding,
+  CriticInfrastructureSafetyAdvisory,
   CriticModuleReview,
+  CriticReasoningArchitecture,
   CriticScoreFactor,
   CriticSimulationWeakness,
+  CriticStatisticalInterval,
   CriticTargetModule,
+  MarketResearchReport,
+  MemoryAiResearchReport,
   MemoryEpistemicTag,
+  MemoryHealthReport,
+  MemoryRetrievalResult,
 } from "@/types/system";
 
 /**
- * PHASE 5 — ADVANCED CRITIC AI (Strictly Read-Only Skeptic & Audit Engine)
+ * PHASE 5 — ADVANCED CRITIC AI (Refined Strictly Read-Only Skeptic & Audit Engine)
  *
- * Independently reviews Master AI Brain, Memory AI, Market Research AI, and
- * isolated offline simulations without modifying database records, execution
- * logic, Profit Protection, stop-loss settings, or active positions.
+ * - Validates summary arithmetic, counts, and per-record consistency independently.
+ * - Detects misleading conclusions in both directions (low-WR/positive-PnL AND high-WR/negative-PnL).
+ * - Uses Wilson Score 95% confidence intervals rather than rigid N<5 cutoffs alone.
+ * - Distinguishes deterministic rule-based validation from statistical/AI reasoning.
+ * - Reports unresolved execution-layer safety advisories separately from research scoring.
  */
+
+export interface CriticAuditInputBundle {
+  health: MemoryHealthReport;
+  rawMemory: MemoryRetrievalResult;
+  memoryAiReport: MemoryAiResearchReport;
+  marketReport: MarketResearchReport;
+}
 
 function bandFromScore(score: number): "LOW" | "MODERATE" | "HIGH" {
   if (score >= 75) return "HIGH";
@@ -36,8 +52,33 @@ function clampScore(n: number): number {
   return Math.max(0, Math.min(100, Math.round(n)));
 }
 
+/**
+ * Exact Wilson Score 95% binomial confidence interval (z = 1.96).
+ * Avoids naive small-N thresholds by quantifying true win-rate uncertainty width.
+ */
+function wilsonScoreInterval95(
+  wins: number,
+  total: number
+): { lowPct: number; highPct: number; widthPct: number } {
+  if (total <= 0) {
+    return { lowPct: 0, highPct: 100, widthPct: 100 };
+  }
+  const z = 1.96;
+  const z2 = z * z;
+  const p = Math.max(0, Math.min(1, wins / total));
+  const denom = 1 + z2 / total;
+  const center = (p + z2 / (2 * total)) / denom;
+  const half =
+    (z * Math.sqrt((p * (1 - p)) / total + z2 / (4 * total * total))) / denom;
+  const lowPct = Number((Math.max(0, center - half) * 100).toFixed(1));
+  const highPct = Number((Math.min(1, center + half) * 100).toFixed(1));
+  const widthPct = Number((highPct - lowPct).toFixed(1));
+  return { lowPct, highPct, widthPct };
+}
+
 export async function runCriticAiAudit(
-  query: CriticAiQuery = {}
+  query: CriticAiQuery = {},
+  injectedInputs?: CriticAuditInputBundle
 ): Promise<CriticAiReport> {
   const startedAt = Date.now();
   const normalizedSymbol =
@@ -46,15 +87,23 @@ export async function runCriticAiAudit(
       : undefined;
   const limit = Math.min(Math.max(Number(query.limit) || 200, 20), 250);
 
-  const [health, rawMemory, memoryAiReport, marketReport] = await Promise.all([
-    getMemoryHealthReport(),
-    retrieveRelevantMemories({ symbol: normalizedSymbol, limit }),
-    runMemoryAiResearch({ symbol: normalizedSymbol, limit }),
-    runMarketResearchAi({ symbol: normalizedSymbol, limit }),
-  ]);
+  const [health, rawMemory, memoryAiReport, marketReport] = injectedInputs
+    ? [
+        injectedInputs.health,
+        injectedInputs.rawMemory,
+        injectedInputs.memoryAiReport,
+        injectedInputs.marketReport,
+      ]
+    : await Promise.all([
+        getMemoryHealthReport(),
+        retrieveRelevantMemories({ symbol: normalizedSymbol, limit }),
+        runMemoryAiResearch({ symbol: normalizedSymbol, limit }),
+        runMarketResearchAi({ symbol: normalizedSymbol, limit }),
+      ]);
 
   const episodic = memoryAiReport.episodicMemories;
   const totalExp = episodic.length;
+  const samples = marketReport.samples;
   const passedIntegrityCount = health.integrityChecks.filter(
     (c) => c.passed
   ).length;
@@ -113,11 +162,197 @@ export async function runCriticAiAudit(
   };
 
   // ============================================================================
-  // 2. DETECT LOGICAL ERRORS, CONTRADICTIONS, BIAS, INCOMPLETE & OUTDATED DATA
+  // 2. INDEPENDENT RULE-BASED ARITHMETIC, INTEGRITY & FABRICATION VALIDATION
   // ============================================================================
   const findings: CriticFinding[] = [];
+  const ruleBasedChecks: CriticReasoningArchitecture["ruleBasedChecks"] = [];
 
-  // 2A. Cross-Module Coverage Terminology Ambiguity (Master Brain / Market Research vs Memory AI)
+  // 2A. Recompute raw sample counts & PnL directly from underlying records
+  const rawWins = samples.filter((s) => s.outcome === "WIN").length;
+  const rawLosses = samples.filter((s) => s.outcome === "LOSS").length;
+  const rawNetPnl = Number(
+    samples.reduce((acc, s) => acc + s.pnlUsd, 0).toFixed(2)
+  );
+  const overallWinRatePct = pct(rawWins, samples.length);
+
+  // Regime Summary Parity Check
+  const regimeSumCount = marketReport.regimeSummaries.reduce(
+    (a, r) => a + r.count,
+    0
+  );
+  const regimeSumWins = marketReport.regimeSummaries.reduce(
+    (a, r) => a + r.wins,
+    0
+  );
+  const regimeSumLosses = marketReport.regimeSummaries.reduce(
+    (a, r) => a + r.losses,
+    0
+  );
+  const regimeSumPnl = Number(
+    marketReport.regimeSummaries.reduce((a, r) => a + r.netPnlUsd, 0).toFixed(2)
+  );
+  const regimeInvalidBucket = marketReport.regimeSummaries.find(
+    (r) =>
+      r.wins + r.losses > r.count ||
+      r.winRatePct < 0 ||
+      r.winRatePct > 100 ||
+      r.count !== samples.filter((s) => s.regime === r.regime).length
+  );
+  const regimeParityOk =
+    regimeSumCount === samples.length &&
+    regimeSumWins === rawWins &&
+    regimeSumLosses === rawLosses &&
+    Math.abs(regimeSumPnl - rawNetPnl) <= 0.1 &&
+    !regimeInvalidBucket;
+
+  ruleBasedChecks.push({
+    checkName: "Regime Summary Arithmetic Parity",
+    passed: regimeParityOk,
+    detail: regimeParityOk
+      ? `Sum of regime counts (${regimeSumCount}) & PnL ($${regimeSumPnl.toFixed(2)}) match raw samples (${samples.length}, $${rawNetPnl.toFixed(2)}).`
+      : `MISMATCH: Regime summary reports count=${regimeSumCount}, wins=${regimeSumWins}, PnL=$${regimeSumPnl.toFixed(2)} vs raw samples count=${samples.length}, wins=${rawWins}, PnL=$${rawNetPnl.toFixed(2)}.`,
+  });
+
+  // Session Summary Parity Check
+  const sessionSumCount = marketReport.sessionVolatility.reduce(
+    (a, s) => a + s.totalTrades,
+    0
+  );
+  const sessionSumPnl = Number(
+    marketReport.sessionVolatility
+      .reduce((a, s) => a + s.netPnlUsd, 0)
+      .toFixed(2)
+  );
+  const sessionInvalidBucket = marketReport.sessionVolatility.find(
+    (s) =>
+      s.wins + s.losses > s.totalTrades ||
+      s.winRatePct < 0 ||
+      s.winRatePct > 100 ||
+      s.totalTrades !== samples.filter((x) => x.sessionTag === s.sessionTag).length
+  );
+  const sessionParityOk =
+    sessionSumCount === samples.length &&
+    Math.abs(sessionSumPnl - rawNetPnl) <= 0.1 &&
+    !sessionInvalidBucket;
+
+  ruleBasedChecks.push({
+    checkName: "Session Summary Arithmetic Parity",
+    passed: sessionParityOk,
+    detail: sessionParityOk
+      ? `Sum of session buckets (${sessionSumCount}) & PnL ($${sessionSumPnl.toFixed(2)}) match raw samples.`
+      : `MISMATCH: Session totals (${sessionSumCount}, $${sessionSumPnl.toFixed(2)}) disagree with raw samples (${samples.length}, $${rawNetPnl.toFixed(2)}).`,
+  });
+
+  // Per-Record Fabrication / Corruption / Contradiction Check
+  const seenTickets = new Set<number>();
+  const duplicateTickets: number[] = [];
+  const signContradictionTickets: number[] = [];
+  const badHashOrPriceTickets: number[] = [];
+  const badGeometryTickets: number[] = [];
+
+  for (const item of episodic) {
+    const e = item.experience;
+    if (seenTickets.has(e.trade_ticket)) duplicateTickets.push(e.trade_ticket);
+    seenTickets.add(e.trade_ticket);
+
+    if (
+      (e.outcome === "WIN" && e.pnl_usd < -0.01) ||
+      (e.outcome === "LOSS" && e.pnl_usd > 0.01)
+    ) {
+      signContradictionTickets.push(e.trade_ticket);
+    }
+    if (
+      !e.content_sha256 ||
+      e.content_sha256.length !== 64 ||
+      e.entry_price <= 0
+    ) {
+      badHashOrPriceTickets.push(e.trade_ticket);
+    }
+    if (e.stop_loss !== null && e.take_profit !== null && e.entry_price > 0) {
+      const invalidBuy =
+        e.side === "BUY" &&
+        (e.stop_loss >= e.entry_price || e.take_profit <= e.entry_price);
+      const invalidSell =
+        e.side === "SELL" &&
+        (e.stop_loss <= e.entry_price || e.take_profit >= e.entry_price);
+      if (invalidBuy || invalidSell) {
+        badGeometryTickets.push(e.trade_ticket);
+      }
+    }
+  }
+
+  const recordIntegrityOk =
+    duplicateTickets.length === 0 &&
+    signContradictionTickets.length === 0 &&
+    badHashOrPriceTickets.length === 0 &&
+    badGeometryTickets.length === 0;
+
+  ruleBasedChecks.push({
+    checkName: "Record-Level Integrity & Anti-Fabrication",
+    passed: recordIntegrityOk,
+    detail: recordIntegrityOk
+      ? `Zero duplicate tickets, zero WIN/LOSS vs PnL sign contradictions, zero SL/TP geometry inversions across ${totalExp} records.`
+      : `CORRUPTION/FABRICATION: dup=${duplicateTickets.length}, signMismatch=${signContradictionTickets.length}, badHashOrPrice=${badHashOrPriceTickets.length}, slTpInverted=${badGeometryTickets.length}.`,
+  });
+
+  // Coverage Claim Integrity Check
+  const coverageClaimConsistent =
+    Math.abs(marketReport.evidenceCoveragePct - baseTradeAndHashPct) <= 0.2;
+  ruleBasedChecks.push({
+    checkName: "Cross-Module Coverage Claim Parity",
+    passed: coverageClaimConsistent,
+    detail: coverageClaimConsistent
+      ? `Market Research evidenceCoveragePct (${marketReport.evidenceCoveragePct}%) matches recomputed base trade/hash rate (${baseTradeAndHashPct}%).`
+      : `MISMATCH: Market Research claims ${marketReport.evidenceCoveragePct}% coverage vs recomputed ${baseTradeAndHashPct}%.`,
+  });
+
+  const arithmeticConsistencyPassed =
+    regimeParityOk && sessionParityOk && recordIntegrityOk && coverageClaimConsistent;
+
+  if (!regimeParityOk || !sessionParityOk || !coverageClaimConsistent) {
+    findings.push({
+      findingId: "critic:arithmetic_integrity_mismatch",
+      targetModule: "MARKET_RESEARCH_AI",
+      category: "LOGICAL_ERROR",
+      severity: "CRITICAL",
+      title: "Summary totals or arithmetic disagree with underlying trade records",
+      detectedIssue: `Independent audit found summary-vs-record discrepancy: regimeSum=${regimeSumCount} ($${regimeSumPnl.toFixed(2)}), sessionSum=${sessionSumCount} ($${sessionSumPnl.toFixed(2)}), rawSamples=${samples.length} ($${rawNetPnl.toFixed(2)}), claimedCov=${marketReport.evidenceCoveragePct}% vs actual=${baseTradeAndHashPct}%.`,
+      alternativeExplanation:
+        "Upstream aggregation returned stale, truncated, or fabricated summary totals that do not reconcile with the underlying trade array.",
+      counterevidenceTickets: samples.slice(0, 8).map((s) => s.tradeTicket),
+      counterevidenceSummary: "Aggregate totals failed independent recomputation.",
+      epistemicTag: "VERIFIED_FACT",
+      confidenceImpactPoints: -35,
+    });
+  }
+
+  if (!recordIntegrityOk) {
+    findings.push({
+      findingId: "critic:fabricated_or_corrupt_records",
+      targetModule: "MEMORY_AI",
+      category: "LOGICAL_ERROR",
+      severity: "CRITICAL",
+      title: "Inconsistent or potentially fabricated trade record geometry/outcomes detected",
+      detectedIssue: `Detected duplicateTickets=${duplicateTickets.length}, outcome-vs-PnL sign contradictions=${signContradictionTickets.length}, invalid SHA-256/prices=${badHashOrPriceTickets.length}, inverted SL/TP=${badGeometryTickets.length}.`,
+      alternativeExplanation:
+        "Corrupted ingest or synthetic/tampered rows violate broker trade invariants (e.g., BUY SL >= entry or WIN with negative PnL).",
+      counterevidenceTickets: [
+        ...duplicateTickets,
+        ...signContradictionTickets,
+        ...badHashOrPriceTickets,
+        ...badGeometryTickets,
+      ].slice(0, 10),
+      counterevidenceSummary: "Broker record invariants violated.",
+      epistemicTag: "VERIFIED_FACT",
+      confidenceImpactPoints: -30,
+    });
+  }
+
+  // ============================================================================
+  // 3. STATISTICAL & AI REASONING AUDITS (WILSON 95% CI, BIDIRECTIONAL BIAS, ETC.)
+  // ============================================================================
+
+  // 3A. Coverage Ambiguity (100% base hash vs <100% upstream signal linkage)
   if (baseTradeAndHashPct > fullEndToEndProvenancePct) {
     findings.push({
       findingId: "critic:coverage_ambiguity",
@@ -135,33 +370,48 @@ export async function runCriticAiAudit(
     });
   }
 
-  // 2B. Master AI Brain: Global win-rate vs headline net PnL (asymmetric R:R vs accuracy)
-  const samples = marketReport.samples;
-  const totalWins = samples.filter((s) => s.outcome === "WIN");
-  const totalLosses = samples.filter((s) => s.outcome === "LOSS");
-  const overallWinRatePct = pct(totalWins.length, samples.length);
-  const totalNetPnl = Number(
-    samples.reduce((acc, s) => acc + s.pnlUsd, 0).toFixed(2)
-  );
-
-  if (samples.length > 0 && overallWinRatePct < 45 && totalNetPnl > 0) {
+  // 3B. Bidirectional Misleading Statistical Conclusions
+  if (samples.length > 0 && overallWinRatePct < 45 && rawNetPnl > 0) {
     findings.push({
       findingId: "critic:master_net_pnl_vs_winrate",
       targetModule: "MASTER_AI_BRAIN",
       category: "CONFIRMATION_BIAS",
       severity: "WARN",
-      title: `Positive net PnL (+$${totalNetPnl.toFixed(2)}) masks sub-45% win rate (${overallWinRatePct}%)`,
-      detectedIssue: `Reviewing positive cumulative net PnL (+$${totalNetPnl.toFixed(2)}) risks confirmation bias that entry accuracy is strong, even though ${totalLosses.length} of ${samples.length} trades (${(100 - overallWinRatePct).toFixed(1)}%) ended in loss.`,
+      title: `Positive net PnL (+$${rawNetPnl.toFixed(2)}) masks sub-45% win rate (${overallWinRatePct}%)`,
+      detectedIssue: `Reviewing positive cumulative net PnL (+$${rawNetPnl.toFixed(2)}) risks confirmation bias that entry accuracy is strong, even though ${rawLosses} of ${samples.length} trades (${(100 - overallWinRatePct).toFixed(1)}%) ended in loss.`,
       alternativeExplanation:
-        "Net profitability is driven by 2:1 R:R payout asymmetry (larger TP winners on XAUUSD) rather than directional hit-rate consistency; a normal variance cluster of SL hits can erase gains quickly.",
-      counterevidenceTickets: totalLosses.slice(0, 8).map((s) => s.tradeTicket),
-      counterevidenceSummary: `${totalLosses.length} losing trades recorded vs ${totalWins.length} winners.`,
+        "Net profitability is driven by 2:1 R:R payout asymmetry rather than directional hit-rate consistency; a normal variance cluster of SL hits can erase gains quickly.",
+      counterevidenceTickets: samples
+        .filter((s) => s.outcome === "LOSS")
+        .slice(0, 8)
+        .map((s) => s.tradeTicket),
+      counterevidenceSummary: `${rawLosses} losing trades recorded vs ${rawWins} winners.`,
       epistemicTag: "AI_INTERPRETATION",
       confidenceImpactPoints: -7,
     });
   }
 
-  // 2C. Master AI Brain: Health check vs incomplete signal-matched ratio
+  if (samples.length > 0 && overallWinRatePct >= 50 && rawNetPnl < 0) {
+    findings.push({
+      findingId: "critic:inverse_rr_expectancy_trap",
+      targetModule: "MASTER_AI_BRAIN",
+      category: "LOGICAL_ERROR",
+      severity: "CRITICAL",
+      title: `Winning >=50% of trades (${overallWinRatePct}%) hides negative net expectancy ($${rawNetPnl.toFixed(2)})`,
+      detectedIssue: `Despite winning ${rawWins}/${samples.length} trades (${overallWinRatePct}%), cumulative PnL is negative ($${rawNetPnl.toFixed(2)}) because average loss exceeds average win (inverse R:R / tail-loss trap).`,
+      alternativeExplanation:
+        "Optimizing or trusting a high win-rate metric without profit-factor / R-multiple weighting creates severe ruin risk from infrequent large losses.",
+      counterevidenceTickets: samples
+        .filter((s) => s.outcome === "LOSS")
+        .slice(0, 8)
+        .map((s) => s.tradeTicket),
+      counterevidenceSummary: `Negative expectancy ($${(rawNetPnl / samples.length).toFixed(2)}/trade) despite ${overallWinRatePct}% win rate.`,
+      epistemicTag: "VERIFIED_FACT",
+      confidenceImpactPoints: -18,
+    });
+  }
+
+  // 3C. Master AI Brain: Health check vs incomplete signal-matched ratio
   if (
     health.counts.experiencesTotal > 0 &&
     health.counts.signalMatchedExperiences < health.counts.experiencesTotal
@@ -184,37 +434,116 @@ export async function runCriticAiAudit(
     });
   }
 
-  // 2D. Memory AI: Overconfidence / small-N extreme clusters
-  const smallExtremeClusters = memoryAiReport.semanticClusters.filter(
-    (c) =>
-      c.totalObservations > 0 &&
-      c.totalObservations < 5 &&
-      (c.winRatePct >= 75 || c.winRatePct === 0)
-  );
-  if (smallExtremeClusters.length > 0) {
+  // 3D. Wilson Score 95% Confidence Intervals across Regimes, Sessions & Semantic Clusters
+  const statisticalIntervals: CriticStatisticalInterval[] = [];
+
+  for (const r of marketReport.regimeSummaries) {
+    if (r.count <= 0) continue;
+    const ci = wilsonScoreInterval95(r.wins, r.count);
+    const uncertain =
+      ci.widthPct >= 30 ||
+      (r.winRatePct >= 80 && ci.lowPct < 65) ||
+      (r.winRatePct <= 20 && ci.highPct > 35);
+    statisticalIntervals.push({
+      sourceLabel: r.regime,
+      sourceType: "REGIME",
+      wins: r.wins,
+      total: r.count,
+      observedWinRatePct: r.winRatePct,
+      wilson95LowPct: ci.lowPct,
+      wilson95HighPct: ci.highPct,
+      ciWidthPct: ci.widthPct,
+      statisticallyUncertain: uncertain,
+      reason: uncertain
+        ? `Wide 95% Wilson CI [${ci.lowPct}%, ${ci.highPct}%] (width ${ci.widthPct}pp) at N=${r.count}`
+        : `Tight 95% Wilson CI [${ci.lowPct}%, ${ci.highPct}%] (width ${ci.widthPct}pp) at N=${r.count}`,
+    });
+  }
+
+  for (const sv of marketReport.sessionVolatility) {
+    if (sv.totalTrades <= 0) continue;
+    const ci = wilsonScoreInterval95(sv.wins, sv.totalTrades);
+    const uncertain =
+      ci.widthPct >= 30 ||
+      (sv.winRatePct >= 80 && ci.lowPct < 65) ||
+      (sv.winRatePct <= 20 && ci.highPct > 35);
+    statisticalIntervals.push({
+      sourceLabel: sv.sessionTag,
+      sourceType: "SESSION",
+      wins: sv.wins,
+      total: sv.totalTrades,
+      observedWinRatePct: sv.winRatePct,
+      wilson95LowPct: ci.lowPct,
+      wilson95HighPct: ci.highPct,
+      ciWidthPct: ci.widthPct,
+      statisticallyUncertain: uncertain,
+      reason: uncertain
+        ? `Wide 95% Wilson CI [${ci.lowPct}%, ${ci.highPct}%] (width ${ci.widthPct}pp) at N=${sv.totalTrades}`
+        : `Tight 95% Wilson CI [${ci.lowPct}%, ${ci.highPct}%] (width ${ci.widthPct}pp) at N=${sv.totalTrades}`,
+    });
+  }
+
+  for (const c of memoryAiReport.semanticClusters) {
+    if (c.totalObservations <= 0) continue;
+    const ci = wilsonScoreInterval95(c.wins, c.totalObservations);
+    const uncertain =
+      ci.widthPct >= 30 ||
+      (c.winRatePct >= 80 && ci.lowPct < 65) ||
+      (c.winRatePct <= 20 && ci.highPct > 35);
+    statisticalIntervals.push({
+      sourceLabel: c.label,
+      sourceType: "SEMANTIC_CLUSTER",
+      wins: c.wins,
+      total: c.totalObservations,
+      observedWinRatePct: c.winRatePct,
+      wilson95LowPct: ci.lowPct,
+      wilson95HighPct: ci.highPct,
+      ciWidthPct: ci.widthPct,
+      statisticallyUncertain: uncertain,
+      reason: uncertain
+        ? `Wide 95% Wilson CI [${ci.lowPct}%, ${ci.highPct}%] (width ${ci.widthPct}pp) at N=${c.totalObservations}`
+        : `Tight 95% Wilson CI [${ci.lowPct}%, ${ci.highPct}%] (width ${ci.widthPct}pp) at N=${c.totalObservations}`,
+    });
+  }
+
+  // Flag Memory AI overconfidence via Wilson 95% CI rather than naive N<5 cutoff
+  const uncertainExtremeClusters = memoryAiReport.semanticClusters.filter((c) => {
+    if (c.totalObservations <= 0) return false;
+    const ci = wilsonScoreInterval95(c.wins, c.totalObservations);
+    return (
+      (c.winRatePct >= 75 && ci.lowPct < 65) ||
+      (c.winRatePct <= 20 && ci.highPct > 35) ||
+      (ci.widthPct >= 35 && (c.winRatePct >= 75 || c.winRatePct === 0))
+    );
+  });
+
+  if (uncertainExtremeClusters.length > 0) {
     findings.push({
       findingId: "critic:memory_small_n_overconfidence",
       targetModule: "MEMORY_AI",
       category: "OVERCONFIDENCE_BIAS",
       severity: "WARN",
-      title: `${smallExtremeClusters.length} semantic cluster(s) show extreme win rates (0% or >=75%) on N < 5`,
-      detectedIssue: `Clusters such as ${smallExtremeClusters
+      title: `${uncertainExtremeClusters.length} semantic cluster(s) show statistically uncertain extreme win rates (Wilson 95% CI)`,
+      detectedIssue: `Clusters (${uncertainExtremeClusters
         .slice(0, 3)
-        .map((c) => `${c.label} (${c.winRatePct}%, N=${c.totalObservations})`)
-        .join(", ")} exhibit extreme win rates on statistically tiny sample sizes.`,
+        .map((c) => {
+          const ci = wilsonScoreInterval95(c.wins, c.totalObservations);
+          return `${c.label}: ${c.winRatePct}% obs (N=${c.totalObservations}, 95% CI [${ci.lowPct}%, ${ci.highPct}%])`;
+        })
+        .join("; ")}) claim extreme win rates whose Wilson 95% lower/upper bounds span broad uncertainty.`,
       alternativeExplanation:
-        "Small-sample variance (N < 5) produces illusory 0% or 100% streaks by chance alone and does not establish durable edge or failure.",
-      counterevidenceTickets: smallExtremeClusters
+        "Small-sample binomial variance makes 0%–100% observed streaks indistinguishable from ~50%–65% base rates.",
+      counterevidenceTickets: uncertainExtremeClusters
         .flatMap((c) => c.linkedLessons.map((l) => l.sourceTradeTicket))
         .filter((n): n is number => typeof n === "number" && Number.isFinite(n))
         .slice(0, 8),
-      counterevidenceSummary: `${smallExtremeClusters.length} low-N semantic clusters flagged.`,
+      counterevidenceSummary: `${uncertainExtremeClusters.length} clusters failed Wilson 95% CI stability.`,
       epistemicTag: "AI_INTERPRETATION",
       confidenceImpactPoints: -8,
     });
   }
 
-  // 2E. Memory AI: Contradictory clusters (net positive or mixed wins alongside active LOSS_RULE entries)
+  // 3E. Memory AI: Contradictory clusters (mixed wins alongside active LOSS_RULE entries)
   const mixedClustersWithRules = memoryAiReport.semanticClusters.filter(
     (c) => c.wins > 0 && c.losses > 0 && c.activeLossRulesCount > 0
   );
@@ -241,7 +570,7 @@ export async function runCriticAiAudit(
     });
   }
 
-  // 2F. Outdated / stale observations check (> 72h old vs recent trades, or missing recent parity)
+  // 3F. Outdated / stale observations check (> 72h old)
   const nowMs = Date.now();
   const olderThan72h = samples.filter((s) => {
     const exp = episodic.find((e) => e.experience.trade_ticket === s.tradeTicket);
@@ -273,7 +602,7 @@ export async function runCriticAiAudit(
     });
   }
 
-  // 2G. Market Research AI: Regime classification gap (UNCERTAIN due to missing EMA/ATR)
+  // 3G. Market Research AI: Regime classification gap (UNCERTAIN due to missing EMA/ATR)
   const uncertainRegime = marketReport.regimeSummaries.find(
     (r) => r.regime === "UNCERTAIN"
   );
@@ -297,38 +626,40 @@ export async function runCriticAiAudit(
     });
   }
 
-  // 2H. Market Research AI: Insufficient sample size on RANGING & low-N session buckets
-  const lowSampleSessions = marketReport.sessionVolatility.filter(
-    (sv) => sv.totalTrades < 10
+  // 3H. Insufficient sample size via Wilson CI width (>= 30pp) on non-empty Regimes & Sessions
+  const uncertainRegimeOrSessionIntervals = statisticalIntervals.filter(
+    (si) =>
+      (si.sourceType === "REGIME" || si.sourceType === "SESSION") &&
+      si.statisticallyUncertain
   );
-  if ((rangingRegime?.count ?? 0) < 5 || lowSampleSessions.length > 0) {
+  if (uncertainRegimeOrSessionIntervals.length > 0) {
     findings.push({
       findingId: "critic:insufficient_sample_sizes",
       targetModule: "MARKET_RESEARCH_AI",
       category: "INSUFFICIENT_SAMPLE",
       severity: "WARN",
-      title: `Insufficient samples: RANGING N=${rangingRegime?.count ?? 0} and ${lowSampleSessions.length} session(s) under N=10`,
-      detectedIssue: `RANGING has only N=${rangingRegime?.count ?? 0} observation(s), and sessions (${lowSampleSessions
-        .map((s) => `${s.sessionTag}: N=${s.totalTrades}`)
-        .join(", ")}) lack statistical power for reliable regime or session conclusions.`,
+      title: `${uncertainRegimeOrSessionIntervals.length} regime/session bucket(s) carry wide Wilson 95% uncertainty (>=30pp CI width)`,
+      detectedIssue: `Buckets (${uncertainRegimeOrSessionIntervals
+        .slice(0, 4)
+        .map((u) => `${u.sourceLabel} N=${u.total} [${u.wilson95LowPct}%-${u.wilson95HighPct}%]`)
+        .join(", ")}) lack statistical precision for reliable generalization.`,
       alternativeExplanation:
-        "Observed session losses (e.g., ASIAN_SESSION or NY_LATE) could revert toward the mean once N >= 30 observations accumulate.",
-      counterevidenceTickets: [
-        ...(rangingRegime?.sampleTickets || []),
-        ...samples
-          .filter((s) =>
-            lowSampleSessions.some((ls) => ls.sessionTag === s.sessionTag)
+        "Observed session or regime edge/loss can easily reverse within the 95% confidence bounds as sample count grows past N >= 30.",
+      counterevidenceTickets: samples
+        .filter((s) =>
+          uncertainRegimeOrSessionIntervals.some(
+            (u) => u.sourceLabel === s.regime || u.sourceLabel === s.sessionTag
           )
-          .slice(0, 5)
-          .map((s) => s.tradeTicket),
-      ].slice(0, 8),
-      counterevidenceSummary: `RANGING N=${rangingRegime?.count ?? 0}; ${lowSampleSessions.length} low-N session buckets.`,
+        )
+        .slice(0, 8)
+        .map((s) => s.tradeTicket),
+      counterevidenceSummary: `${uncertainRegimeOrSessionIntervals.length} regime/session buckets have >=30pp 95% CI width.`,
       epistemicTag: "VERIFIED_FACT",
       confidenceImpactPoints: -9,
     });
   }
 
-  // 2I. Market Research AI: Conflicting outcomes inside identical Regime + Session + Symbol buckets
+  // 3I. Conflicting outcomes inside identical Regime + Session + Symbol buckets
   const conflictIssues = marketReport.dataQuality.issues.filter(
     (i) => i.category === "CONFLICTING_EVIDENCE"
   );
@@ -354,7 +685,7 @@ export async function runCriticAiAudit(
     });
   }
 
-  // 2J. Offline Simulations: Unobserved intra-trade tick path & unsupported MFE assumptions
+  // 3J. Offline Simulations: Unobserved intra-trade tick path
   if (!marketReport.pullbackReversal.intraTradeMfeAvailable) {
     findings.push({
       findingId: "critic:simulation_unobserved_mfe",
@@ -365,19 +696,19 @@ export async function runCriticAiAudit(
       detectedIssue:
         "Closed trade tables record entry and exit prices only (intraTradeMfeAvailable=false). Offline Scenarios A/B1/B2/C assume 20%–40% of SL losses reached +1.0R–+1.2R before reversing without broker tick replay.",
       alternativeExplanation:
-        "If actual historical SL losses reversed below +0.6R rather than +1.0R, simulated Break-Even and R-Trail improvements ($68.83–$98.14 vs $49.75 baseline) would shrink or turn negative due to premature stop-outs on eventual TP winners.",
+        "If actual historical SL losses reversed below +0.6R rather than +1.0R, simulated Break-Even and R-Trail improvements would shrink or turn negative due to premature stop-outs on eventual TP winners.",
       counterevidenceTickets: samples
         .filter((s) => s.outcome === "LOSS")
         .slice(0, 6)
         .map((s) => s.tradeTicket),
-      counterevidenceSummary: `${totalLosses.length} SL/loss trades lack recorded tick-level MFE excursions.`,
+      counterevidenceSummary: `${rawLosses} SL/loss trades lack recorded tick-level MFE excursions.`,
       epistemicTag: "UNCERTAIN_HYPOTHESIS",
       confidenceImpactPoints: -18,
     });
   }
 
   // ============================================================================
-  // 3. COUNTEREVIDENCE CHALLENGES (CHALLENGING CONCLUSIONS WITH ALTERNATIVES)
+  // 4. COUNTEREVIDENCE CHALLENGES (GENUINE TRIGGERED CHALLENGES ONLY)
   // ============================================================================
   const counterevidenceChallenges: CriticCounterevidenceChallenge[] = [];
 
@@ -385,22 +716,32 @@ export async function runCriticAiAudit(
     (r) => r.regime === "TRENDING"
   );
   if (trendingSummary && trendingSummary.count > 0) {
-    const trendingWins = samples
-      .filter((s) => s.regime === "TRENDING" && s.outcome === "WIN")
-      .map((s) => s.tradeTicket);
-    const trendingLosses = samples
-      .filter((s) => s.regime === "TRENDING" && s.outcome === "LOSS")
-      .map((s) => s.tradeTicket);
-    counterevidenceChallenges.push({
-      challengeId: "challenge:trending_edge",
-      claimSource: "MARKET_RESEARCH_AI",
-      claimStatement: `TRENDING regime is net positive ($${trendingSummary.netPnlUsd.toFixed(2)}) across ${trendingSummary.count} trades.`,
-      supportingTickets: trendingWins.slice(0, 6),
-      counterevidenceTickets: trendingLosses.slice(0, 6),
-      alternativeHypothesis: `Win rate inside TRENDING is only ${trendingSummary.winRatePct}% (${trendingSummary.wins}W/${trendingSummary.losses}L); profitability depends on 2:1 R:R payout asymmetry rather than reliable trend continuation.`,
-      verdict: "CHALLENGED — Fragile edge sensitive to TP-hit variance",
-      epistemicTag: "AI_INTERPRETATION",
-    });
+    const tCi = wilsonScoreInterval95(
+      trendingSummary.wins,
+      trendingSummary.count
+    );
+    if (
+      trendingSummary.winRatePct < 55 ||
+      trendingSummary.netPnlUsd <= 0 ||
+      tCi.lowPct < 45
+    ) {
+      counterevidenceChallenges.push({
+        challengeId: "challenge:trending_edge",
+        claimSource: "MARKET_RESEARCH_AI",
+        claimStatement: `TRENDING regime reports ${trendingSummary.winRatePct}% WR ($${trendingSummary.netPnlUsd.toFixed(2)}) across ${trendingSummary.count} trades.`,
+        supportingTickets: samples
+          .filter((s) => s.regime === "TRENDING" && s.outcome === "WIN")
+          .slice(0, 6)
+          .map((s) => s.tradeTicket),
+        counterevidenceTickets: samples
+          .filter((s) => s.regime === "TRENDING" && s.outcome === "LOSS")
+          .slice(0, 6)
+          .map((s) => s.tradeTicket),
+        alternativeHypothesis: `95% Wilson CI for TRENDING WR spans [${tCi.lowPct}%, ${tCi.highPct}%] (${trendingSummary.wins}W/${trendingSummary.losses}L); net result depends on R:R asymmetry or sample variance rather than reliable directional accuracy.`,
+        verdict: "CHALLENGED — Fragile or wide-CI directional edge",
+        epistemicTag: "AI_INTERPRETATION",
+      });
+    }
   }
 
   const londonBucket = marketReport.sessionVolatility.find(
@@ -409,11 +750,11 @@ export async function runCriticAiAudit(
   const lateNyBucket = marketReport.sessionVolatility.find(
     (s) => s.sessionTag === "NY_LATE"
   );
-  if (londonBucket && lateNyBucket) {
+  if (londonBucket && lateNyBucket && lateNyBucket.netPnlUsd < 0) {
     counterevidenceChallenges.push({
       challengeId: "challenge:session_consistency",
       claimSource: "MEMORY_AI",
-      claimStatement: `LONDON_OPEN (+$${londonBucket.netPnlUsd.toFixed(2)}) and NY_OVERLAP show constructive historical expectancy.`,
+      claimStatement: `LONDON_OPEN (+$${londonBucket.netPnlUsd.toFixed(2)}) shows constructive historical expectancy.`,
       supportingTickets: samples
         .filter((s) => s.sessionTag === "LONDON_OPEN" && s.outcome === "WIN")
         .slice(0, 5)
@@ -426,68 +767,89 @@ export async function runCriticAiAudit(
         )
         .slice(0, 6)
         .map((s) => s.tradeTicket),
-      alternativeHypothesis: `Even inside LONDON_OPEN, ${londonBucket.losses}/${londonBucket.totalTrades} trades lost (${londonBucket.winRatePct}% WR), while NY_LATE lost ${lateNyBucket.losses}/${lateNyBucket.totalTrades} ($${lateNyBucket.netPnlUsd.toFixed(2)}) with 2x wider SL% (${lateNyBucket.avgSlDistancePct ?? "—"}%).`,
+      alternativeHypothesis: `Inside LONDON_OPEN, ${londonBucket.losses}/${londonBucket.totalTrades} lost (${londonBucket.winRatePct}% WR), while NY_LATE lost ${lateNyBucket.losses}/${lateNyBucket.totalTrades} ($${lateNyBucket.netPnlUsd.toFixed(2)}) with wider SL% (${lateNyBucket.avgSlDistancePct ?? "—"}%).`,
       verdict: "QUALIFIED — Liquidity session matters as much as entry pattern",
       epistemicTag: "VERIFIED_FACT",
     });
   }
 
-  const xauSamples = samples.filter((s) => s.symbol === "XAUUSD");
-  const nonXauSamples = samples.filter((s) => s.symbol !== "XAUUSD");
-  if (xauSamples.length > 0 && nonXauSamples.length > 0) {
-    const xauPnl = Number(
-      xauSamples.reduce((a, b) => a + b.pnlUsd, 0).toFixed(2)
+  // Trigger symbol concentration challenge ONLY when one symbol dominates >75% or others lose
+  const pnlBySymbol = new Map<string, number>();
+  for (const s of samples) {
+    pnlBySymbol.set(s.symbol, (pnlBySymbol.get(s.symbol) ?? 0) + s.pnlUsd);
+  }
+  const symEntries = Array.from(pnlBySymbol.entries()).sort(
+    (a, b) => b[1] - a[1]
+  );
+  if (symEntries.length >= 2) {
+    const [topSym, topPnl] = symEntries[0];
+    const restPnl = Number(
+      symEntries
+        .slice(1)
+        .reduce((a, b) => a + b[1], 0)
+        .toFixed(2)
     );
-    const nonXauPnl = Number(
-      nonXauSamples.reduce((a, b) => a + b.pnlUsd, 0).toFixed(2)
-    );
-    counterevidenceChallenges.push({
-      challengeId: "challenge:symbol_concentration",
-      claimSource: "MASTER_AI_BRAIN",
-      claimStatement: `Overall corpus is net profitable (+$${totalNetPnl.toFixed(2)} across ${samples.length} trades).`,
-      supportingTickets: xauSamples
-        .filter((s) => s.outcome === "WIN")
-        .slice(0, 5)
-        .map((s) => s.tradeTicket),
-      counterevidenceTickets: nonXauSamples
-        .filter((s) => s.outcome === "LOSS")
-        .slice(0, 6)
-        .map((s) => s.tradeTicket),
-      alternativeHypothesis: `XAUUSD contributes $${xauPnl.toFixed(2)} (N=${xauSamples.length}) while non-XAU pairs (EURUSD/GBPUSD/BTCUSD, N=${nonXauSamples.length}) sum to $${nonXauPnl.toFixed(2)}. Treating the multi-pair portfolio as uniformly profitable introduces symbol-concentration bias.`,
-      verdict: "CHALLENGED — Portfolio gains are concentrated in XAUUSD",
-      epistemicTag: "VERIFIED_FACT",
-    });
+    const topShare = rawNetPnl > 0 ? topPnl / rawNetPnl : 0;
+    if ((rawNetPnl > 0 && (topShare > 0.75 || restPnl < 0)) || (rawNetPnl < 0 && overallWinRatePct >= 50)) {
+      counterevidenceChallenges.push({
+        challengeId: "challenge:symbol_concentration",
+        claimSource: "MASTER_AI_BRAIN",
+        claimStatement: `Overall corpus reports net PnL $${rawNetPnl.toFixed(2)} across ${samples.length} trades (${overallWinRatePct}% WR).`,
+        supportingTickets: samples
+          .filter((s) => s.symbol === topSym && s.outcome === "WIN")
+          .slice(0, 5)
+          .map((s) => s.tradeTicket),
+        counterevidenceTickets: samples
+          .filter((s) => s.outcome === "LOSS")
+          .slice(0, 6)
+          .map((s) => s.tradeTicket),
+        alternativeHypothesis:
+          rawNetPnl < 0
+            ? `Win rate (${overallWinRatePct}%) gives a misleading impression because net PnL is $${rawNetPnl.toFixed(2)} (losses outweigh wins in dollar terms).`
+            : `${topSym} contributes $${topPnl.toFixed(2)} while all other pairs sum to $${restPnl.toFixed(2)}. Portfolio performance is concentrated rather than broadly diversified.`,
+        verdict:
+          rawNetPnl < 0
+            ? "CHALLENGED — Negative expectancy despite high win rate"
+            : "CHALLENGED — Portfolio gains are concentrated in a single symbol",
+        epistemicTag: "VERIFIED_FACT",
+      });
+    }
   }
 
-  if (marketReport.profitProtectionResearch.offlineScenarios.length > 0) {
+  if (
+    !marketReport.pullbackReversal.intraTradeMfeAvailable &&
+    marketReport.profitProtectionResearch.offlineScenarios.length > 0
+  ) {
     const scenB2 = marketReport.profitProtectionResearch.offlineScenarios.find(
       (sc) => sc.scenarioId === "scenario_b_moderate_chop_slip"
     );
     counterevidenceChallenges.push({
       challengeId: "challenge:offline_sim_fragility",
       claimSource: "OFFLINE_SIMULATIONS",
-      claimStatement: `Offline trailing models project up to $${scenB2?.rTrail50PctAt1RUsd.toFixed(2) ?? "—"} under Scenario B2 vs $${scenB2?.actualBaselineUsd.toFixed(2) ?? totalNetPnl.toFixed(2)} baseline.`,
+      claimStatement: `Offline trailing models project up to $${scenB2?.rTrail50PctAt1RUsd.toFixed(2) ?? "—"} under Scenario B2 vs $${scenB2?.actualBaselineUsd.toFixed(2) ?? rawNetPnl.toFixed(2)} baseline.`,
       supportingTickets: samples
         .filter((s) => s.closeReason.toUpperCase().includes("[TP"))
         .slice(0, 4)
         .map((s) => s.tradeTicket),
-      counterevidenceTickets: marketReport.pullbackReversal.observedSlSlippageEvents.map(
-        (e) => e.ticket
-      ),
-      alternativeHypothesis: `Real broker fills already exhibited ${marketReport.pullbackReversal.observedSlSlippageEvents.length} adverse SL slippage events (${marketReport.pullbackReversal.observedSlSlippageEvents.map((e) => `#${e.ticket} ${e.slippageUsd}$`).join(", ")}) and zero intra-trade MFE telemetry exists to confirm whether reversals occurred above +1.0R.`,
-      verdict: "UNVERIFIED HYPOTHESIS — Requires tick MFE replay before trusting simulation deltas",
+      counterevidenceTickets:
+        marketReport.pullbackReversal.observedSlSlippageEvents.map(
+          (e) => e.ticket
+        ),
+      alternativeHypothesis: `Real broker fills exhibited ${marketReport.pullbackReversal.observedSlSlippageEvents.length} adverse SL slippage event(s) and zero intra-trade MFE telemetry exists to confirm whether reversals occurred above +1.0R.`,
+      verdict:
+        "UNVERIFIED HYPOTHESIS — Requires tick MFE replay before trusting simulation deltas",
       epistemicTag: "UNCERTAIN_HYPOTHESIS",
     });
   }
 
   // ============================================================================
-  // 4. SIMULATION WEAKNESSES (STRICTLY READ-ONLY CRITIQUE)
+  // 5. SIMULATION WEAKNESSES (STRICTLY READ-ONLY CRITIQUE)
   // ============================================================================
   const simulationWeaknesses: CriticSimulationWeakness[] =
     marketReport.profitProtectionResearch.offlineScenarios.map((sc) => ({
       scenarioId: sc.scenarioId,
       title: sc.title,
-      flawSummary: `Assumes synthetic reversal/pullback probabilities (${sc.assumption}) on a corpus where intraTradeMfeAvailable=false and ${marketReport.profitProtectionResearch.currentPolicyObserved.unreachablePct}% of setups have planned TP < $10.`,
+      flawSummary: `Assumes synthetic reversal/pullback probabilities (${sc.assumption}) on a corpus where intraTradeMfeAvailable=${String(marketReport.pullbackReversal.intraTradeMfeAvailable)} and ${marketReport.profitProtectionResearch.currentPolicyObserved.unreachablePct}% of setups have planned TP < $10.`,
       unverifiedAssumptions: [
         "Assumes SL losses uniformly reached +1.0R to +1.2R when triggered by synthetic PRNG.",
         `Models slippage as uniform ${sc.slippageAssumption} instead of symbol-specific spread spikes.`,
@@ -499,18 +861,18 @@ export async function runCriticAiAudit(
     }));
 
   // ============================================================================
-  // 5. EVIDENCE-BASED RESEARCH CONFIDENCE SCORING PER MODULE & OVERALL
+  // 6. CALIBRATED EVIDENCE-BASED CONFIDENCE SCORING
   // ============================================================================
   const makeModuleReview = (
     moduleId: CriticTargetModule,
     moduleName: string,
     baseFactors: CriticScoreFactor[],
     summary: string,
-    epistemicTag: MemoryEpistemicTag
+    epistemicTag: MemoryEpistemicTag,
+    maxCap = 100
   ): CriticModuleReview => {
-    const score = clampScore(
-      100 + baseFactors.reduce((sum, f) => sum + f.delta, 0)
-    );
+    const raw = 100 + baseFactors.reduce((sum, f) => sum + f.delta, 0);
+    const score = Math.min(maxCap, clampScore(raw));
     const findingsCount = findings.filter(
       (f) => f.targetModule === moduleId
     ).length;
@@ -525,6 +887,11 @@ export async function runCriticAiAudit(
       epistemicTag,
     };
   };
+
+  const inverseExpectancyPenalty =
+    samples.length > 0 && overallWinRatePct >= 50 && rawNetPnl < 0 ? -28 : 0;
+  const smallCorpusPenalty =
+    totalExp < 30 ? -16 : totalExp < 100 ? -10 : 0;
 
   const masterReview = makeModuleReview(
     "MASTER_AI_BRAIN",
@@ -543,13 +910,26 @@ export async function runCriticAiAudit(
         epistemicTag: "VERIFIED_FACT",
       },
       {
-        factor: "Sample size adequacy (N=" + totalExp + ")",
-        delta: totalExp < 100 ? -10 : 0,
-        reason: `Corpus N=${totalExp} (<100 trades) limits statistical generalization`,
+        factor: `Sample size adequacy (N=${totalExp})`,
+        delta: smallCorpusPenalty,
+        reason:
+          totalExp >= 100
+            ? `Corpus N=${totalExp} supports baseline generalization`
+            : `Corpus N=${totalExp} (<100 trades) limits statistical generalization`,
         epistemicTag: "AI_INTERPRETATION",
       },
+      ...(inverseExpectancyPenalty < 0
+        ? [
+            {
+              factor: "Inverse R:R negative expectancy",
+              delta: inverseExpectancyPenalty,
+              reason: `Win rate ${overallWinRatePct}% fails to offset negative PnL ($${rawNetPnl.toFixed(2)})`,
+              epistemicTag: "VERIFIED_FACT" as MemoryEpistemicTag,
+            },
+          ]
+        : []),
     ],
-    "Reliable structural synchronization and rule counting, tempered by sub-100 corpus size and unlinked recent signal_ids.",
+    "Evaluates coordinator integrity, upstream signal coverage, corpus adequacy, and win-rate vs expectancy alignment.",
     "AI_INTERPRETATION"
   );
 
@@ -570,68 +950,114 @@ export async function runCriticAiAudit(
         epistemicTag: "AI_INTERPRETATION",
       },
       {
-        factor: "Small-N extreme cluster bias",
-        delta: -Math.min(10, smallExtremeClusters.length * 2),
-        reason: `${smallExtremeClusters.length} low-N (<5) cluster(s) have 0% or >=75% win rates`,
+        factor: "Wilson 95% CI extreme-cluster uncertainty",
+        delta: -Math.min(12, uncertainExtremeClusters.length * 3),
+        reason: `${uncertainExtremeClusters.length} extreme cluster(s) have unstable Wilson 95% CI`,
         epistemicTag: "AI_INTERPRETATION",
       },
+      ...(!recordIntegrityOk
+        ? [
+            {
+              factor: "Record-level corruption/fabrication",
+              delta: -35,
+              reason: "Broker record invariants failed anti-fabrication validation",
+              epistemicTag: "VERIFIED_FACT" as MemoryEpistemicTag,
+            },
+          ]
+        : []),
     ],
-    "Transparently separates verified facts from interpretations, though coarse symbol/strategy clusters still conflate sub-conditions.",
-    "AI_INTERPRETATION"
+    "Scores upstream memory linkage, cluster homogeneity, Wilson 95% CI stability, and record integrity.",
+    "AI_INTERPRETATION",
+    recordIntegrityOk ? 100 : 45
   );
 
+  const marketArithmeticOk = regimeParityOk && sessionParityOk && coverageClaimConsistent;
   const marketReview = makeModuleReview(
     "MARKET_RESEARCH_AI",
     "Market Research AI",
     [
       {
+        factor: "Arithmetic & summary parity",
+        delta: marketArithmeticOk ? 0 : -40,
+        reason: marketArithmeticOk
+          ? "Regime, session & coverage totals match raw records"
+          : "Summary totals disagree with underlying trade records",
+        epistemicTag: "VERIFIED_FACT",
+      },
+      {
         factor: "Missing EMA/ATR -> UNCERTAIN regimes",
-        delta: -Math.min(18, Math.round(pct(uncertainRegime?.count ?? 0, totalExp) * 0.7)),
+        delta: -Math.min(
+          18,
+          Math.round(pct(uncertainRegime?.count ?? 0, totalExp) * 0.7)
+        ),
         reason: `${uncertainRegime?.count ?? 0}/${totalExp} trades lack EMA/ATR and fall into UNCERTAIN`,
         epistemicTag: "VERIFIED_FACT",
       },
       {
-        factor: "Low-N regime & session buckets",
-        delta: -Math.min(12, (rangingRegime && rangingRegime.count < 5 ? 6 : 0) + lowSampleSessions.length * 2),
-        reason: `RANGING N=${rangingRegime?.count ?? 0}; ${lowSampleSessions.length} sessions have N < 10`,
+        factor: "Wilson 95% CI wide regime/session buckets",
+        delta: -Math.min(15, uncertainRegimeOrSessionIntervals.length * 3),
+        reason: `${uncertainRegimeOrSessionIntervals.length} bucket(s) carry >=30pp 95% CI width`,
         epistemicTag: "VERIFIED_FACT",
       },
-      {
-        factor: "Coverage naming gap (100% vs 75.4%)",
-        delta: -6,
-        reason: "Base trade/hash coverage (100%) differs from upstream signal linkage (75.4%)",
-        epistemicTag: "VERIFIED_FACT",
-      },
+      ...(baseTradeAndHashPct > fullEndToEndProvenancePct
+        ? [
+            {
+              factor: "Coverage naming gap",
+              delta: -6,
+              reason: `Base trade/hash (${baseTradeAndHashPct}%) differs from upstream linkage (${fullEndToEndProvenancePct}%)`,
+              epistemicTag: "VERIFIED_FACT" as MemoryEpistemicTag,
+            },
+          ]
+        : []),
     ],
-    "Exact raw trade/slippage math and honest UNCERTAIN fallback, limited by missing indicator snapshots on newer trades and RANGING N=1.",
-    "AI_INTERPRETATION"
+    "Validates regime/session arithmetic parity, EMA/ATR completeness, and Wilson 95% CI precision.",
+    "AI_INTERPRETATION",
+    marketArithmeticOk ? 100 : 40
   );
+
+  const simHasScenarios =
+    marketReport.profitProtectionResearch.offlineScenarios.length > 0;
+  const simFactors: CriticScoreFactor[] = marketReport.pullbackReversal
+    .intraTradeMfeAvailable
+    ? [
+        {
+          factor: "Intra-trade tick MFE/MAE telemetry",
+          delta: 0,
+          reason: "Tick-level MFE/MAE excursions observed in dataset",
+          epistemicTag: "VERIFIED_FACT",
+        },
+      ]
+    : [
+        {
+          factor: "Unobserved intra-trade tick MFE/MAE",
+          delta: -35,
+          reason:
+            "Entry/exit-only storage prevents observing true peak profit prior to SL",
+          epistemicTag: "VERIFIED_FACT",
+        },
+        ...(simHasScenarios
+          ? [
+              {
+                factor: "Synthetic PRNG reversal assumptions",
+                delta: -20,
+                reason:
+                  "Offline scenarios rely on assumed 20%–40% reversal frequencies",
+                epistemicTag: "UNCERTAIN_HYPOTHESIS" as MemoryEpistemicTag,
+              },
+            ]
+          : []),
+      ];
 
   const simReview = makeModuleReview(
     "OFFLINE_SIMULATIONS",
     "Offline Profit Protection Simulations",
-    [
-      {
-        factor: "Unobserved intra-trade tick MFE/MAE",
-        delta: -35,
-        reason: "Entry/exit-only storage prevents observing true peak profit prior to SL",
-        epistemicTag: "VERIFIED_FACT",
-      },
-      {
-        factor: "Synthetic PRNG reversal assumptions",
-        delta: -20,
-        reason: "Scenario A/B1/B2/C rely on assumed 20%–40% reversal frequencies",
-        epistemicTag: "UNCERTAIN_HYPOTHESIS",
-      },
-      {
-        factor: "Structural threshold verification",
-        delta: 0,
-        reason: `${marketReport.profitProtectionResearch.currentPolicyObserved.unreachablePct}% unreachable <$10 TP is mathematically verified`,
-        epistemicTag: "VERIFIED_FACT",
-      },
-    ],
-    "Structural <$10 TP reachability math is verified fact, whereas simulated BE/trailing PnL deltas remain low-confidence hypotheses without tick replay.",
-    "UNCERTAIN_HYPOTHESIS"
+    simFactors,
+    marketReport.pullbackReversal.intraTradeMfeAvailable
+      ? "Tick-level MFE observability available for historical exit validation."
+      : "Structural <$10 TP reachability math is verified fact, whereas simulated BE/trailing PnL deltas remain low-confidence hypotheses without tick replay.",
+    marketReport.pullbackReversal.intraTradeMfeAvailable
+      ? "VERIFIED_FACT"
+      : "UNCERTAIN_HYPOTHESIS"
   );
 
   const moduleReviews: CriticModuleReview[] = [
@@ -641,30 +1067,103 @@ export async function runCriticAiAudit(
     simReview,
   ];
 
-  // Overall weighted confidence (Master 25% + Memory 30% + Market Research 30% + Offline Sim 15%)
-  const overallScore = clampScore(
+  // Overall weighted confidence, calibrated downward when critical domain errors or arithmetic corruption exist
+  let overallScore = clampScore(
     masterReview.score * 0.25 +
       memoryReview.score * 0.3 +
       marketReview.score * 0.3 +
       simReview.score * 0.15
   );
+  const hasCriticalDomainFinding = findings.some(
+    (f) => f.severity === "CRITICAL" && f.targetModule !== "OFFLINE_SIMULATIONS"
+  );
+  if (!arithmeticConsistencyPassed) {
+    overallScore = Math.min(overallScore, 45);
+  } else if (hasCriticalDomainFinding) {
+    overallScore = Math.min(overallScore, 68);
+  }
   const overallBand = bandFromScore(overallScore);
 
   const filteredFindings = query.targetModule
     ? findings.filter((f) => f.targetModule === query.targetModule)
     : findings;
 
+  // ============================================================================
+  // 7. REASONING ARCHITECTURE & SEPARATE INFRASTRUCTURE SAFETY ADVISORIES
+  // ============================================================================
+  const reasoningArchitecture: CriticReasoningArchitecture = {
+    ruleBasedChecks,
+    statisticalAndReasoningAudits: [
+      {
+        auditName: "Wilson Score 95% Binomial Confidence Intervals",
+        method: `Exact Wilson 95% CI across ${statisticalIntervals.length} regime/session/cluster buckets`,
+        outcome: `${statisticalIntervals.filter((s) => s.statisticallyUncertain).length} statistically uncertain bucket(s) detected (>=30pp CI width or unstable extreme WR)`,
+      },
+      {
+        auditName: "Bidirectional Expectancy & Bias Detection",
+        method: "Evaluates both low-WR/positive-PnL confirmation bias and high-WR/negative-PnL inverse R:R traps",
+        outcome: `Observed WR=${overallWinRatePct}%, Net=$${rawNetPnl.toFixed(2)}, Portfolio Concentration=${symEntries[0] ? `${symEntries[0][0]} $${symEntries[0][1].toFixed(2)}` : "N/A"}`,
+      },
+      {
+        auditName: "Cross-Module Counterevidence & Simulation Critique",
+        method: "Tests headline claims against opposing trade tickets and unobserved tick MFE constraints",
+        outcome: `${counterevidenceChallenges.length} counterevidence challenge(s), ${simulationWeaknesses.length} simulation critique(s)`,
+      },
+    ],
+    distinctionNote:
+      "Rule-based validation deterministically checks arithmetic sums, SHA-256 hashes, coverage formulas, and SL/TP geometry; independent AI reasoning evaluates Wilson 95% statistical uncertainty, bidirectional expectancy traps, bias, and counterevidence.",
+  };
+
+  const infrastructureSafetyAdvisories: CriticInfrastructureSafetyAdvisory[] = [
+    {
+      advisoryId: "infra:multi_launcher_concurrency",
+      subsystem: "WORKER_CONCURRENCY",
+      severity: "WARN",
+      title: "Cross-launcher duplicate worker protection remains unimplemented in execution layer",
+      detail:
+        "Three MT5 worker launchers (Windows PC, Docker container, GitHub Actions) lack an OS single-instance mutex and shared distributed lease in worker_control.",
+      affectsExecutionLayerOnly: true,
+      status: "UNRESOLVED_OUT_OF_PHASE_SCOPE",
+    },
+    {
+      advisoryId: "infra:ram_peak_profit_state",
+      subsystem: "RAM_PEAK_STATE",
+      severity: "INFO",
+      title: "Worker peak_profit_by_ticket is stored in process RAM only",
+      detail:
+        "Process restart clears RAM peak tracking until new unrealized highs exceed broker SL; preserved intentionally without touching bot_worker.py.",
+      affectsExecutionLayerOnly: true,
+      status: "UNRESOLVED_OUT_OF_PHASE_SCOPE",
+    },
+    {
+      advisoryId: "infra:fixed_10usd_profit_lock",
+      subsystem: "PROFIT_LOCK_REACHABILITY",
+      severity: "INFO",
+      title: `Fixed $10.00 Profit Lock threshold unreachable on ${marketReport.profitProtectionResearch.currentPolicyObserved.unreachablePct}% of historical planned TPs`,
+      detail:
+        "Structural observation reported read-only; live Profit Protection thresholds remain untouched per strict protection rules.",
+      affectsExecutionLayerOnly: true,
+      status: "UNRESOLVED_OUT_OF_PHASE_SCOPE",
+    },
+  ];
+
   const verifiedFactsCount =
     findings.filter((f) => f.epistemicTag === "VERIFIED_FACT").length +
-    counterevidenceChallenges.filter((c) => c.epistemicTag === "VERIFIED_FACT").length +
-    1; // coverageDistinction
+    counterevidenceChallenges.filter((c) => c.epistemicTag === "VERIFIED_FACT")
+      .length +
+    ruleBasedChecks.length +
+    1;
   const aiInterpretationsCount =
     findings.filter((f) => f.epistemicTag === "AI_INTERPRETATION").length +
-    counterevidenceChallenges.filter((c) => c.epistemicTag === "AI_INTERPRETATION").length +
+    counterevidenceChallenges.filter(
+      (c) => c.epistemicTag === "AI_INTERPRETATION"
+    ).length +
     moduleReviews.filter((m) => m.epistemicTag === "AI_INTERPRETATION").length;
   const uncertainHypothesesCount =
     findings.filter((f) => f.epistemicTag === "UNCERTAIN_HYPOTHESIS").length +
-    counterevidenceChallenges.filter((c) => c.epistemicTag === "UNCERTAIN_HYPOTHESIS").length +
+    counterevidenceChallenges.filter(
+      (c) => c.epistemicTag === "UNCERTAIN_HYPOTHESIS"
+    ).length +
     simulationWeaknesses.length;
 
   return {
@@ -683,18 +1182,22 @@ export async function runCriticAiAudit(
     overallResearchConfidence: {
       score: overallScore,
       band: overallBand,
-      explanation: `Weighted research confidence is ${overallScore}/100 (${overallBand}): base trade & SHA-256 integrity is ${baseTradeAndHashPct}%, while full upstream signal/lesson linkage is ${fullEndToEndProvenancePct}%, corpus size is N=${totalExp}, and offline MFE simulations lack tick-level validation.`,
+      explanation: `Weighted research confidence is ${overallScore}/100 (${overallBand}): arithmeticConsistency=${String(arithmeticConsistencyPassed)}, base trade/SHA-256=${baseTradeAndHashPct}%, upstream signal/lesson linkage=${fullEndToEndProvenancePct}%, corpus N=${totalExp}, Wilson-uncertain buckets=${statisticalIntervals.filter((s) => s.statisticallyUncertain).length}/${statisticalIntervals.length}.`,
     },
+    arithmeticConsistencyPassed,
     coverageDistinction,
+    statisticalIntervals,
     moduleReviews,
     findings: filteredFindings,
     counterevidenceChallenges,
     simulationWeaknesses,
+    reasoningArchitecture,
+    infrastructureSafetyAdvisories,
     epistemicBreakdown: {
       verifiedFactsCount,
       aiInterpretationsCount,
       uncertainHypothesesCount,
-      policyNote: `VERIFIED_FACT reflects raw SQL/experience counts (${rawMemory.experiences.length} queried), exact slippage, and missing-field audits; AI_INTERPRETATION reflects bias, contradiction, and scoring synthesis; UNCERTAIN_HYPOTHESIS reflects counterfactual MFE simulation critiques.`,
+      policyNote: `VERIFIED_FACT reflects deterministic rule-based arithmetic checks (${ruleBasedChecks.length}), raw coverage gaps (${rawMemory.experiences.length} rows), and slippage evidence; AI_INTERPRETATION reflects Wilson 95% CI uncertainty, bias, and confidence synthesis; UNCERTAIN_HYPOTHESIS reflects counterfactual MFE simulation critiques.`,
     },
   };
 }
