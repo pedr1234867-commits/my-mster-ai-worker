@@ -16,6 +16,7 @@ import type { MarketRegimeType, MarketResearchReport } from "@/types/system";
 
 interface MarketResearchAiPanelProps {
   selectedSymbol: string;
+  initialReport?: MarketResearchReport | null;
 }
 
 type ResearchSubView = "REGIMES" | "SESSIONS" | "PULLBACKS" | "QUALITY";
@@ -30,11 +31,12 @@ const REGIME_OPTIONS: Array<"ALL" | MarketRegimeType> = [
 
 export default function MarketResearchAiPanel({
   selectedSymbol,
+  initialReport,
 }: MarketResearchAiPanelProps) {
   const [subView, setSubView] = useState<ResearchSubView>("REGIMES");
   const [regimeFilter, setRegimeFilter] = useState<"ALL" | MarketRegimeType>("ALL");
-  const [report, setReport] = useState<MarketResearchReport | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [report, setReport] = useState<MarketResearchReport | null>(initialReport ?? null);
+  const [loading, setLoading] = useState<boolean>(initialReport === undefined);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const fetchResearch = useCallback(
@@ -71,8 +73,16 @@ export default function MarketResearchAiPanel({
   );
 
   useEffect(() => {
+    if (initialReport !== undefined && regimeFilter === "ALL") {
+      if (initialReport) {
+        setReport(initialReport);
+        setLoading(false);
+        setErrorText(null);
+      }
+      return;
+    }
     void fetchResearch(selectedSymbol, regimeFilter);
-  }, [fetchResearch, selectedSymbol, regimeFilter]);
+  }, [fetchResearch, selectedSymbol, regimeFilter, initialReport]);
 
   const pb = report?.pullbackReversal;
   const pp = report?.profitProtectionResearch;

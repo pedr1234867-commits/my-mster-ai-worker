@@ -22,6 +22,8 @@ import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import MemoryAiResearchPanel from "@/components/MemoryAiResearchPanel";
 import MarketResearchAiPanel from "@/components/MarketResearchAiPanel";
 import CriticAiPanel from "@/components/CriticAiPanel";
+import StrategyResearchAiPanel from "@/components/StrategyResearchAiPanel";
+import SimulationAiPanel from "@/components/SimulationAiPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -155,11 +157,80 @@ const NEURAL_PATHS: Array<{
   },
   {
     id: "p12",
-    d: "M 200 165 Q 285 205 348 232",
+    d: "M 200 165 Q 285 205 336 230",
     stroke: "#22d3ee",
     particleColor: "#22d3ee",
-    dur: "4.2s",
-    delay: "1.2s",
+    dur: "3.7s",
+    delay: "0.4s",
+  },
+  // Direct Strategy Research AI <-> Critic AI neural bridge
+  {
+    id: "p16",
+    d: "M 336 230 C 372 185, 374 135, 352 92",
+    stroke: "#22d3ee",
+    particleColor: "#fbbf24",
+    dur: "3.3s",
+    delay: "0.5s",
+  },
+  // Direct Strategy Research AI <-> Market Research AI neural bridge
+  {
+    id: "p17",
+    d: "M 336 230 Q 194 265 52 232",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "3.8s",
+    delay: "0.9s",
+  },
+  // Direct Strategy Research AI <-> Memory AI diagonal neural bridge
+  {
+    id: "p18",
+    d: "M 336 230 C 235 190, 145 140, 48 92",
+    stroke: "#22d3ee",
+    particleColor: "#34d399",
+    dur: "4.4s",
+    delay: "1.1s",
+  },
+  // Simulation AI (LIVE) neural conduits
+  {
+    id: "p20",
+    d: "M 200 165 Q 155 225 124 274",
+    stroke: "#34d399",
+    particleColor: "#34d399",
+    dur: "3.1s",
+    delay: "0.2s",
+  },
+  {
+    id: "p21",
+    d: "M 124 274 Q 230 278 336 230",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "3.5s",
+    delay: "0.6s",
+  },
+  {
+    id: "p22",
+    d: "M 124 274 Q 76 262 52 232",
+    stroke: "#22d3ee",
+    particleColor: "#34d399",
+    dur: "2.9s",
+    delay: "0.8s",
+  },
+  {
+    id: "p23",
+    d: "M 124 274 C 190 215, 285 160, 352 92",
+    stroke: "#fbbf24",
+    particleColor: "#34d399",
+    dur: "4.0s",
+    delay: "1.0s",
+  },
+  // Upcoming AI Council conduit
+  {
+    id: "p19",
+    d: "M 200 165 Q 245 225 276 274",
+    stroke: "#fbbf24",
+    particleColor: "#fbbf24",
+    dur: "4.6s",
+    delay: "1.3s",
   },
 ];
 
@@ -181,7 +252,9 @@ const CORTICAL_NODES: Array<{
   { cx: 48, cy: 92, r: 5.5, color: "#34d399", label: "Memory AI (LIVE)" },
   { cx: 52, cy: 232, r: 5.5, color: "#22d3ee", label: "Research AI (LIVE)" },
   { cx: 352, cy: 92, r: 5.5, color: "#fbbf24", label: "Critic AI (LIVE)" },
-  { cx: 348, cy: 232, r: 4.5, color: "#22d3ee", label: "AI Council" },
+  { cx: 336, cy: 230, r: 5.5, color: "#22d3ee", label: "Strategy AI (LIVE)" },
+  { cx: 124, cy: 274, r: 5.5, color: "#34d399", label: "Simulation AI (LIVE)" },
+  { cx: 276, cy: 274, r: 4, color: "#fbbf24", label: "AI Council" },
 ];
 
 export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) {
@@ -421,9 +494,17 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   np.id === "p9" ||
                   np.id === "p10" ||
                   np.id === "p11" ||
+                  np.id === "p12" ||
                   np.id === "p13" ||
                   np.id === "p14" ||
-                  np.id === "p15";
+                  np.id === "p15" ||
+                  np.id === "p16" ||
+                  np.id === "p17" ||
+                  np.id === "p18" ||
+                  np.id === "p20" ||
+                  np.id === "p21" ||
+                  np.id === "p22" ||
+                  np.id === "p23";
                 return (
                   <g key={np.id}>
                     <path
@@ -563,7 +644,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </svg>
           </div>
 
-          <div className="mt-2 pt-2.5 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono text-slate-400">
+          <div className="mt-2 pt-2.5 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <span
                 className={`w-2 h-2 rounded-full ${
@@ -576,7 +657,13 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   overview?.databaseConnected ? "text-emerald-300" : "text-amber-300"
                 }
               >
-                {overview?.databaseConnected ? "CONNECTED" : "CHECKING"}
+                {overview?.databaseConnected ? "CONNECTED" : "OFFLINE/FALLBACK"}
+              </strong>
+            </span>
+            <span>
+              Simulations:{" "}
+              <strong className="text-emerald-300">
+                {overview?.simulationSummary?.completedSimulationsCount ?? 0} ({overview?.simulationSummary?.totalMonteCarloRuns ?? 0} MC)
               </strong>
             </span>
             <span>
@@ -780,7 +867,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            4 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI) · 4 Upcoming Modules Clearly Labeled
+            6 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI) · 2 Upcoming Modules Clearly Labeled
           </span>
         </div>
 
@@ -790,16 +877,20 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             const isMemoryAi = slot.id === "MEMORY_AI";
             const isMarketResearchAi = slot.id === "MARKET_RESEARCH_AI";
             const isCriticAi = slot.id === "CRITIC_AI";
+            const isStrategyResearchAi = slot.id === "STRATEGY_RESEARCH_AI";
+            const isSimulationAi = slot.id === "SIMULATION_AI";
             return (
               <div
                 key={slot.id}
                 className={`rounded-xl p-3 border transition ${
-                  isMemoryAi
+                  isMemoryAi || isSimulationAi
                     ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
                     : isMarketResearchAi
                     ? "bg-cyan-500/10 border-cyan-400/50 shadow-lg shadow-cyan-500/10"
                     : isCriticAi
                     ? "bg-amber-400/15 border-amber-400/55 shadow-lg shadow-amber-400/10"
+                    : isStrategyResearchAi
+                    ? "bg-cyan-500/15 border-cyan-400/55 shadow-lg shadow-cyan-400/10"
                     : isActive
                     ? "bg-amber-400/10 border-amber-400/40"
                     : "bg-[#070b16]/85 border-slate-800/90"
@@ -813,14 +904,18 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-extrabold ${
                       isCriticAi
                         ? "bg-amber-400/20 text-amber-300 border border-amber-400/45"
-                        : isMarketResearchAi
+                        : isMarketResearchAi || isStrategyResearchAi
                         ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
                         : isActive
                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                         : "bg-slate-800 text-cyan-300 border border-slate-700"
                     }`}
                   >
-                    {isCriticAi
+                    {isSimulationAi
+                      ? "ACTIVE · PHASE 7"
+                      : isStrategyResearchAi
+                      ? "ACTIVE · PHASE 6"
+                      : isCriticAi
                       ? "ACTIVE · PHASE 5"
                       : isMarketResearchAi
                       ? "ACTIVE · PHASE 4"
@@ -844,13 +939,31 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
       </div>
 
       {/* PHASE 3: ADVANCED MEMORY AI RESEARCH PANEL (Connected Read-Only to Master Brain) */}
-      <MemoryAiResearchPanel selectedSymbol={selectedSymbol} />
+      <MemoryAiResearchPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.memoryAiReport ?? null}
+      />
 
       {/* PHASE 4: MARKET RESEARCH AI PANEL (Connected Read-Only to Master Brain & Memory AI) */}
-      <MarketResearchAiPanel selectedSymbol={selectedSymbol} />
+      <MarketResearchAiPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.marketResearchReport ?? null}
+      />
 
       {/* PHASE 5: ADVANCED CRITIC AI PANEL (Independent Audit of Master Brain, Memory AI, Market Research AI & Simulations) */}
-      <CriticAiPanel selectedSymbol={selectedSymbol} />
+      <CriticAiPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.criticReport ?? null}
+      />
+
+      {/* PHASE 6: STRATEGY RESEARCH AI PANEL (Educational Historical Research, Bias & Synthetic Methodology Lab) */}
+      <StrategyResearchAiPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.strategyResearchReport ?? null}
+      />
+
+      {/* PHASE 7: ADVANCED SIMULATION AI PANEL (Offline Synthetic Monte Carlo & Perturbation Stress Lab) */}
+      <SimulationAiPanel initialReport={overview?.simulationReport ?? null} />
     </section>
   );
 }

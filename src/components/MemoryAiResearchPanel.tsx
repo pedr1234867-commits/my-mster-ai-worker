@@ -16,19 +16,21 @@ import type { MemoryAiResearchReport } from "@/types/system";
 
 interface MemoryAiResearchPanelProps {
   selectedSymbol: string;
+  initialReport?: MemoryAiResearchReport | null;
 }
 
 type MemorySubView = "EPISODIC" | "ASSOCIATIVE" | "SEMANTIC" | "QUALITY";
 
 export default function MemoryAiResearchPanel({
   selectedSymbol,
+  initialReport,
 }: MemoryAiResearchPanelProps) {
   const [subView, setSubView] = useState<MemorySubView>("EPISODIC");
   const [outcomeFilter, setOutcomeFilter] = useState<string>("ALL");
   const [focusTicket, setFocusTicket] = useState<number | null>(null);
   const [sessionHistory, setSessionHistory] = useState<string[]>([]);
-  const [report, setReport] = useState<MemoryAiResearchReport | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [report, setReport] = useState<MemoryAiResearchReport | null>(initialReport ?? null);
+  const [loading, setLoading] = useState<boolean>(initialReport === undefined);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const fetchMemoryAi = useCallback(
@@ -68,8 +70,20 @@ export default function MemoryAiResearchPanel({
   );
 
   useEffect(() => {
+    if (
+      initialReport !== undefined &&
+      outcomeFilter === "ALL" &&
+      focusTicket === null
+    ) {
+      if (initialReport) {
+        setReport(initialReport);
+        setLoading(false);
+        setErrorText(null);
+      }
+      return;
+    }
     void fetchMemoryAi(selectedSymbol, outcomeFilter, focusTicket);
-  }, [fetchMemoryAi, selectedSymbol, outcomeFilter, focusTicket]);
+  }, [fetchMemoryAi, selectedSymbol, outcomeFilter, focusTicket, initialReport]);
 
   const quality = report?.qualityAudit;
   const reliability = report?.reliabilitySummary;

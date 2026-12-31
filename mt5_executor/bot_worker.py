@@ -30,6 +30,7 @@ Core Guarantees:
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import math
 import os
@@ -346,6 +347,9 @@ class ExnessMT5Worker:
         self._sync_thread: Optional[threading.Thread] = None
         self._sb_client_lock = threading.Lock()
         self._last_sb_reset_ts: float = 0.0
+        self._last_flushed_history_hash: str = ""
+        self._last_flushed_open_hash: str = ""
+        self._last_heartbeat_flush_ts: float = 0.0
 
     def _create_resilient_supabase_client(self, supabase_url: str, supabase_key: str) -> Client:
         client: Client = create_client(supabase_url, supabase_key)
@@ -1855,6 +1859,21 @@ class ExnessMT5Worker:
     def _flush_closed_history_to_supabase(self, batch: List[Dict[str, Any]]) -> None:
         if not batch:
             return
+        fingerprint_rows = sorted(
+            (
+                int(r["ticket"]),
+                round(float(r.get("pnl_usd") or 0.0), 2),
+                str(r.get("closed_at") or ""),
+                str(r.get("result") or ""),
+            )
+            for r in batch
+        )
+        batch_hash = hashlib.sha256(
+            json.dumps(fingerprint_rows, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if batch_hash == getattr(self, "_last_flushed_history_hash", ""):
+            return
+
         upserted_history = self._safe_sb(
             "trade_history.upsert",
             lambda: self.sb.table("trade_history").upsert(batch, on_conflict="ticket").execute(),
@@ -1863,7 +1882,7 @@ class ExnessMT5Worker:
         )
         if upserted_history is None:
             compat_batch = [{k: v for k, v in r.items() if k != "strategy_used"} for r in batch]
-            self._safe_sb(
+            upserted_history = self._safe_sb(
                 "trade_history.upsert.compat",
                 lambda: self.sb.table("trade_history").upsert(compat_batch, on_conflict="ticket").execute(),
                 default=None,
@@ -1941,6 +1960,8 @@ class ExnessMT5Worker:
             logger.warning(f"Automatic Mk trading journal sync skipped (will retry): {journal_exc}")
 
         self._sync_phase1_permanent_memory(batch)
+        if upserted_history is not None:
+            self._last_flushed_history_hash = batch_hash
 
     def _sync_phase1_permanent_memory(self, batch: List[Dict[str, Any]]) -> None:
         """
@@ -2234,7 +2255,7 @@ class ExnessMT5Worker:
                         retries=1,
                     )
 
-                # 4. Flush open_positions immediately on open/close ticket change, or every 30s
+                # 4. Flush open_positions only when open positions change, and heartbeat every 60s
                 if routine_due or urgent_positions:
                     with self._state_lock:
                         telemetry = self._latest_telemetry_payload
@@ -2245,39 +2266,60 @@ class ExnessMT5Worker:
                         journal_open_rows = telemetry["journal_open_rows"]
                         live_tickets = telemetry["live_tickets"]
 
-                        if live_rows:
-                            self._safe_sb(
-                                "open_positions.upsert",
-                                lambda rows=live_rows: self.sb.table("open_positions").upsert(rows, on_conflict="ticket").execute(),
-                                retries=1,
+                        open_fingerprint = sorted(
+                            (
+                                int(r.get("ticket") or 0),
+                                round(float(r.get("pnl_usd") or r.get("profit_usd") or 0.0), 2),
+                                round(float(r.get("stop_loss") or 0.0), 5),
                             )
-                        if journal_open_rows:
-                            self._safe_sb(
-                                "mk_trading_journal.upsert_open",
-                                lambda rows=journal_open_rows: self.sb.table("mk_trading_journal").upsert(rows, on_conflict="position_id").execute(),
-                                retries=1,
-                            )
-
-                        existing_resp = self._safe_sb(
-                            "open_positions.select",
-                            lambda: self.sb.table("open_positions").select("ticket").execute(),
-                            default=None,
-                            retries=1,
+                            for r in live_rows
                         )
-                        if existing_resp is not None:
-                            stale_tickets = [
-                                row["ticket"]
-                                for row in (existing_resp.data or [])
-                                if int(row["ticket"]) not in live_tickets
-                            ]
-                            if stale_tickets:
+                        open_hash = hashlib.sha256(
+                            json.dumps(
+                                {
+                                    "tickets": sorted(int(t) for t in live_tickets),
+                                    "rows": open_fingerprint,
+                                    "journal_count": len(journal_open_rows),
+                                },
+                                separators=(",", ":"),
+                            ).encode("utf-8")
+                        ).hexdigest()
+
+                        if urgent_positions or open_hash != getattr(self, "_last_flushed_open_hash", ""):
+                            if live_rows:
                                 self._safe_sb(
-                                    "open_positions.delete_closed_batch",
-                                    lambda tkts=stale_tickets: self.sb.table("open_positions").delete().in_("ticket", tkts).execute(),
+                                    "open_positions.upsert",
+                                    lambda rows=live_rows: self.sb.table("open_positions").upsert(rows, on_conflict="ticket").execute(),
+                                    retries=1,
+                                )
+                            if journal_open_rows:
+                                self._safe_sb(
+                                    "mk_trading_journal.upsert_open",
+                                    lambda rows=journal_open_rows: self.sb.table("mk_trading_journal").upsert(rows, on_conflict="position_id").execute(),
                                     retries=1,
                                 )
 
-                        if routine_due:
+                            existing_resp = self._safe_sb(
+                                "open_positions.select",
+                                lambda: self.sb.table("open_positions").select("ticket").execute(),
+                                default=None,
+                                retries=1,
+                            )
+                            if existing_resp is not None:
+                                stale_tickets = [
+                                    row["ticket"]
+                                    for row in (existing_resp.data or [])
+                                    if int(row["ticket"]) not in live_tickets
+                                ]
+                                if stale_tickets:
+                                    self._safe_sb(
+                                        "open_positions.delete_closed_batch",
+                                        lambda tkts=stale_tickets: self.sb.table("open_positions").delete().in_("ticket", tkts).execute(),
+                                        retries=1,
+                                    )
+                                self._last_flushed_open_hash = open_hash
+
+                        if routine_due and (time.time() - getattr(self, "_last_heartbeat_flush_ts", 0.0) >= 60.0):
                             hb_payload = telemetry["heartbeat"]
                             hb_resp = self._safe_sb(
                                 "worker_control.heartbeat",
@@ -2287,6 +2329,7 @@ class ExnessMT5Worker:
                             )
                             if hb_resp is not None:
                                 self.last_successful_heartbeat_ts = time.time()
+                                self._last_heartbeat_flush_ts = self.last_successful_heartbeat_ts
                             else:
                                 grace_remaining = max(
                                     0.0, HEARTBEAT_GRACE_SECONDS - (time.time() - self.last_successful_heartbeat_ts)

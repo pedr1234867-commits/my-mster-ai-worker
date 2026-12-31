@@ -49,21 +49,22 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
   {
     id: "STRATEGY_RESEARCH_AI",
     name: "Strategy Research AI",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 6 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future historical strategy edge, expectancy, and pair/session stability researcher across demo trades.",
-    integrationContract: "Consumes ai_memory_experiences.strategy_version [Interface Ready]",
+      "Educational historical strategy researcher organizing hypotheses, contradictory evidence, bias/overfitting checks, synthetic methodology comparisons, and non-actionable descriptive reports.",
+    integrationContract:
+      "GET /api/brain/strategy-research -> runStrategyResearchAi()",
     accentColor: "cyan",
   },
   {
     id: "SIMULATION_AI",
     name: "Simulation AI",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 7 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future historical replay & counterfactual walk-forward evaluator restricted strictly to demo research.",
-    integrationContract: "Consumes verified historical snapshots [Interface Ready]",
+      "Offline synthetic research simulator running Monte Carlo experiments across trending, ranging, volatile, and uncertain conditions plus perturbation stress tests.",
+    integrationContract: "GET /api/brain/simulation -> runSimulationAi()",
     accentColor: "emerald",
   },
   {

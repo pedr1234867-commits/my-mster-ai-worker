@@ -736,6 +736,34 @@ export interface MasterBrainOverview {
     uncertainIntervalsCount: number;
     retrievalLatencyMs: number;
   };
+  strategyResearchSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    hypothesesCount: number;
+    contradictionsCount: number;
+    biasFindingsCount: number;
+    syntheticBenchmarksCount: number;
+    bestMethodologyAccuracyPct: number;
+    nonActionableGuardrailPassed: boolean;
+    retrievalLatencyMs: number;
+  };
+  strategyResearchReport?: StrategyResearchReport;
+  memoryAiReport?: MemoryAiResearchReport;
+  marketResearchReport?: MarketResearchReport;
+  criticReport?: CriticAiReport;
+  simulationSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    completedSimulationsCount: number;
+    totalMonteCarloRuns: number;
+    weaknessesCount: number;
+    stressTestsSurvivedCount: number;
+    stressTestsTotalCount: number;
+    reliabilityScore: number;
+    reliabilityBand: "LOW" | "MODERATE" | "HIGH";
+    syntheticSeed: number;
+    databaseContacted: false;
+    retrievalLatencyMs: number;
+  };
+  simulationReport?: SimulationAiReport;
 }
 
 // ============================================================================
@@ -1204,6 +1232,454 @@ export interface CriticAiReport {
     policyNote: string;
   };
 }
+
+// ============================================================================
+// PHASE 6 — STRATEGY RESEARCH AI (Educational Read-Only Research Module)
+// ============================================================================
+
+export type StrategyResearchUncertaintyLabel =
+  | "HIGH_CERTAINTY_DESCRIPTIVE"
+  | "MODERATE_UNCERTAINTY"
+  | "HIGH_UNCERTAINTY"
+  | "UNVERIFIABLE_OFFLINE";
+
+export type StrategyBiasCategory =
+  | "INSUFFICIENT_SAMPLE"
+  | "OVERFITTING_STRATIFICATION"
+  | "TEMPORAL_DRIFT_IS_OOS"
+  | "OUTLIER_SKEW_BIAS"
+  | "MULTIPLE_TESTING_SNOOPING"
+  | "INVERSE_RR_TRAP"
+  | "MISSING_PROVENANCE_BIAS";
+
+export type StrategyContradictionType =
+  | "SESSION_REVERSAL"
+  | "REGIME_CONFLICT"
+  | "EXPECTANCY_WR_DIVERGENCE"
+  | "OUTLIER_DEPENDENCY"
+  | "ACTIVE_RULE_CONFLICT"
+  | "CRITIC_CHALLENGE";
+
+export type ResearchMethodologyId =
+  | "NAIVE_IN_SAMPLE_BEST_BUCKET"
+  | "FIXED_SAMPLE_N15_GATE"
+  | "CHRONOLOGICAL_IS_OOS_SPLIT"
+  | "RIGOROUS_MULTI_CHECK_PROTOCOL";
+
+export interface StrategyResearchHypothesis {
+  hypothesisId: string;
+  strategyName: string;
+  symbol: string;
+  timeframe: string;
+  sessionTag: string;
+  statement: string;
+  observations: {
+    totalTrades: number;
+    wins: number;
+    losses: number;
+    breakevens: number;
+    winRatePct: number;
+    wilson95LowPct: number;
+    wilson95HighPct: number;
+    wilson95WidthPct: number;
+    netPnlUsd: number;
+    grossProfitUsd: number;
+    grossLossAbsUsd: number;
+    profitFactor: number | null;
+    expectancyUsd: number;
+    avgRMultiple: number;
+    maxDrawdownUsd: number;
+    inSampleWinRatePct: number;
+    outOfSampleWinRatePct: number;
+    inSampleExpectancyUsd: number;
+    outOfSampleExpectancyUsd: number;
+    outlierSharePct: number;
+    netPnlWithoutTopTradeUsd: number;
+  };
+  evidenceRefs: {
+    tickets: number[];
+    signalLinkedCount: number;
+    activeLossRulesCount: number;
+    sourceTables: string[];
+  };
+  uncertaintyLabel: StrategyResearchUncertaintyLabel;
+  epistemicTag: MemoryEpistemicTag;
+  limitations: string[];
+}
+
+export interface StrategyContradictoryEvidence {
+  contradictionId: string;
+  hypothesisId: string;
+  strategyName: string;
+  contradictionType: StrategyContradictionType;
+  observationSummary: string;
+  supportingTickets: number[];
+  contradictingTickets: number[];
+  alternativeExplanations: string[];
+  evidenceRefs: string[];
+  uncertaintyLabel: StrategyResearchUncertaintyLabel;
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface StrategyBiasOverfitFinding {
+  findingId: string;
+  category: StrategyBiasCategory;
+  severity: "CRITICAL" | "WARN" | "INFO";
+  targetLabel: string;
+  metricSummary: string;
+  detail: string;
+  affectedTickets: number[];
+  uncertaintyLabel: StrategyResearchUncertaintyLabel;
+  epistemicTag: MemoryEpistemicTag;
+}
+
+export interface SyntheticResearchTradeSample {
+  id: number;
+  bucket: string;
+  win: boolean;
+  pnlUsd: number;
+  rMultiple: number;
+  sequenceIndex: number;
+}
+
+export interface SyntheticResearchDataset {
+  datasetId: string;
+  title: string;
+  groundTruth: "TRUE_EDGE" | "NOISE_OR_TRAP";
+  description: string;
+  trades: SyntheticResearchTradeSample[];
+}
+
+export interface SyntheticMethodologyEvaluation {
+  datasetId: string;
+  datasetTitle: string;
+  groundTruth: "TRUE_EDGE" | "NOISE_OR_TRAP";
+  methodologyId: ResearchMethodologyId;
+  methodologyName: string;
+  verdict: "PASS_HYPOTHESIS" | "REJECT_HYPOTHESIS" | "FLAG_UNCERTAIN";
+  correctClassification: boolean;
+  detectedOverfit: boolean;
+  detectedBias: boolean;
+  falseDiscoveryRiskPct: number;
+  selectedBucketLabel: string;
+  selectedBucketN: number;
+  selectedBucketWinRatePct: number;
+  wilson95LowPct: number;
+  wilson95HighPct: number;
+  inSampleExpectancyUsd: number;
+  outOfSampleExpectancyUsd: number;
+  rationale: string;
+}
+
+export interface SyntheticMethodologyScorecard {
+  methodologyId: ResearchMethodologyId;
+  methodologyName: string;
+  totalDatasets: number;
+  correctCount: number;
+  accuracyPct: number;
+  falsePositives: number;
+  falseNegatives: number;
+  summaryNote: string;
+}
+
+export interface StrategyIntegratedModuleReviews {
+  memoryAiReview: {
+    available: boolean;
+    traceabilityCoveragePct: number;
+    episodicCount: number;
+    semanticClustersCount: number;
+    activeLossRulesCount: number;
+    contradictionsCount: number;
+    keyNote: string;
+  };
+  marketResearchReview: {
+    available: boolean;
+    analyzedCount: number;
+    dominantRegime: MarketRegimeType;
+    profitLockUnreachablePct: number;
+    intraTradeMfeAvailable: boolean;
+    dataQualityIssuesCount: number;
+    keyNote: string;
+  };
+  criticAiReview: {
+    available: boolean;
+    overallConfidenceScore: number;
+    confidenceBand: "LOW" | "MODERATE" | "HIGH";
+    arithmeticConsistencyPassed: boolean;
+    uncertainIntervalsCount: number;
+    criticalFindingsCount: number;
+    warnFindingsCount: number;
+    keyNote: string;
+  };
+  crossModuleConsensusNote: string;
+}
+
+export interface StrategyDescriptiveReportSection {
+  sectionTitle: string;
+  body: string;
+  evidenceRefs: string[];
+  uncertaintyLabel: StrategyResearchUncertaintyLabel;
+  limitations: string[];
+}
+
+export interface StrategyDescriptiveReport {
+  reportId: string;
+  title: string;
+  generatedAt: string;
+  educationalDisclaimer: string;
+  executiveSummary: string;
+  methodologyNote: string;
+  sections: StrategyDescriptiveReportSection[];
+  nonActionableGuardrailPassed: boolean;
+  forbiddenTermsChecked: string[];
+}
+
+export interface StrategyResearchQuery {
+  symbol?: string;
+  strategy?: string;
+  researchMode?: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  syntheticSeed?: number;
+  limit?: number;
+}
+
+export interface StrategyResearchReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_EDUCATIONAL_RESEARCH";
+  researchMode: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  demoModeLocked: boolean;
+  databaseConnected: boolean;
+  query: StrategyResearchQuery;
+  hypotheses: StrategyResearchHypothesis[];
+  contradictions: StrategyContradictoryEvidence[];
+  biasAndOverfitFindings: StrategyBiasOverfitFinding[];
+  syntheticMethodologyComparison: {
+    seed: number;
+    datasetsTested: number;
+    evaluations: SyntheticMethodologyEvaluation[];
+    scorecards: SyntheticMethodologyScorecard[];
+  };
+  integratedReviews: StrategyIntegratedModuleReviews;
+  researchLimitations: string[];
+  descriptiveReport: StrategyDescriptiveReport;
+  epistemicBreakdown: {
+    verifiedFactsCount: number;
+    aiInterpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+}
+
+// ============================================================================
+// PHASE 7 — ADVANCED SIMULATION AI (Offline Synthetic Monte Carlo Lab)
+// ============================================================================
+
+export type SimulationRegimeKind =
+  | "TRENDING"
+  | "RANGING"
+  | "VOLATILE"
+  | "UNCERTAIN";
+
+export type SimulationUncertaintyLevel = "LOW" | "MODERATE" | "HIGH";
+
+export type SimulationWeaknessCategory =
+  | "MONTE_CARLO_TAIL_FRAGILITY"
+  | "UNREALISTIC_SLIPPAGE_ASSUMPTION"
+  | "OVERFITTING_UNDER_PERTURBATION"
+  | "SMALL_SAMPLE_HIGH_VARIANCE"
+  | "CONTRADICTORY_REGIME_SENSITIVITY";
+
+export interface SimulationSyntheticTrade {
+  tradeIndex: number;
+  regime: SimulationRegimeKind;
+  win: boolean;
+  grossPnlUsd: number;
+  spreadImpactUsd: number;
+  slippageUsd: number;
+  netPnlUsd: number;
+  rMultiple: number;
+  telemetryMissing: boolean;
+}
+
+export interface SimulationExpectedVsObserved {
+  expectedTheoretical: {
+    expectedWinRatePct: number;
+    expectedExpectancyUsd: number;
+    expectedMaxDrawdownUsd: number;
+    assumptionBasis: string;
+  };
+  observedSimulated: {
+    observedWinRatePct: number;
+    observedExpectancyUsd: number;
+    observedNetPnlUsd: number;
+    observedMaxDrawdownUsd: number;
+    wilson95LowPct: number;
+    wilson95HighPct: number;
+  };
+  divergence: {
+    winRateDeltaPct: number;
+    expectancyDeltaUsd: number;
+    drawdownDeltaUsd: number;
+    calibrationStatus: "ALIGNED" | "MODERATE_DRIFT" | "DIVERGENT";
+  };
+}
+
+export interface MonteCarloExperimentResult {
+  experimentId: string;
+  regime: SimulationRegimeKind;
+  iterations: number;
+  sampleLength: number;
+  meanNetPnlUsd: number;
+  medianNetPnlUsd: number;
+  p05NetPnlUsd: number;
+  p95NetPnlUsd: number;
+  probabilityOfLossPct: number;
+  medianMaxDrawdownUsd: number;
+  p95MaxDrawdownUsd: number;
+  ruinRiskPct: number;
+  sampleStandardErrorUsd: number;
+  dataOrigin: "SYNTHETIC_SIMULATION";
+}
+
+export interface SimulationRegimeScenario {
+  scenarioId: string;
+  regime: SimulationRegimeKind;
+  title: string;
+  description: string;
+  sampleCount: number;
+  missingTelemetryCount: number;
+  uncertaintyLevel: SimulationUncertaintyLevel;
+  expectedVsObserved: SimulationExpectedVsObserved;
+  monteCarlo: MonteCarloExperimentResult;
+  limitations: string[];
+  dataOrigin: "SYNTHETIC_SIMULATION";
+  epistemicTag: "SYNTHETIC_SIMULATION";
+}
+
+export interface SimulationStressTestResult {
+  stressId: string;
+  stressType:
+    | "MISSING_DATA_DROPOUT"
+    | "CONTRADICTORY_EVIDENCE_INJECTION"
+    | "UNEXPECTED_TAIL_SHOCK"
+    | "NON_STATIONARY_REGIME_FLIP";
+  title: string;
+  perturbationDescription: string;
+  baselineExpectancyUsd: number;
+  stressedExpectancyUsd: number;
+  expectancyDeltaUsd: number;
+  baselineWinRatePct: number;
+  stressedWinRatePct: number;
+  stressedMaxDrawdownUsd: number;
+  conclusionSurvived: boolean;
+  fragilityScore: number;
+  failureReason: string | null;
+  dataOrigin: "SYNTHETIC_SIMULATION";
+  uncertaintyLevel: SimulationUncertaintyLevel;
+}
+
+export interface SimulationWeaknessFinding {
+  weaknessId: string;
+  category: SimulationWeaknessCategory;
+  severity: "CRITICAL" | "WARN" | "INFO";
+  targetScenario: string;
+  metricSummary: string;
+  detail: string;
+  dataOrigin: "SYNTHETIC_SIMULATION";
+  uncertaintyLevel: SimulationUncertaintyLevel;
+}
+
+export interface SimulationIntegratedModules {
+  memoryAi: {
+    available: boolean;
+    episodicCount: number;
+    traceabilityCoveragePct: number;
+    note: string;
+  };
+  marketResearchAi: {
+    available: boolean;
+    dominantRegime: MarketRegimeType;
+    intraTradeMfeAvailable: boolean;
+    note: string;
+  };
+  criticAi: {
+    available: boolean;
+    confidenceScore: number;
+    confidenceBand: "LOW" | "MODERATE" | "HIGH";
+    findingsCount: number;
+    note: string;
+  };
+  strategyResearchAi: {
+    available: boolean;
+    hypothesesCount: number;
+    rigorousMethodologyAccuracyPct: number;
+    biasFindingsCount: number;
+    note: string;
+  };
+  crossModuleSimulationSynthesis: string;
+}
+
+export interface SimulationReliabilitySection {
+  sectionTitle: string;
+  body: string;
+  syntheticRefs: string[];
+  uncertaintyLevel: SimulationUncertaintyLevel;
+  limitations: string[];
+}
+
+export interface SimulationReliabilityReport {
+  reportId: string;
+  title: string;
+  generatedAt: string;
+  overallReliabilityScore: number;
+  reliabilityBand: "LOW" | "MODERATE" | "HIGH";
+  historicalFactDistinctionNotice: string;
+  executiveSummary: string;
+  sections: SimulationReliabilitySection[];
+  nonActionableGuardrailPassed: boolean;
+  forbiddenTermsChecked: string[];
+}
+
+export interface SimulationAiQuery {
+  seed?: number;
+  tradesPerRegime?: number;
+  monteCarloRuns?: number;
+  focusRegime?: SimulationRegimeKind | "ALL";
+}
+
+export interface SimulationAiReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "OFFLINE_SYNTHETIC_SIMULATION";
+  dataOrigin: "SYNTHETIC_SIMULATION";
+  databaseContacted: false;
+  demoModeLocked: true;
+  query: {
+    seed: number;
+    tradesPerRegime: number;
+    monteCarloRuns: number;
+    focusRegime: SimulationRegimeKind | "ALL";
+  };
+  activityMetrics: {
+    completedSimulationsCount: number;
+    totalSyntheticTradesSimulated: number;
+    totalMonteCarloRuns: number;
+    stressTestsExecuted: number;
+    stressTestsSurvived: number;
+    detectedWeaknessesCount: number;
+  };
+  regimeScenarios: SimulationRegimeScenario[];
+  stressTests: SimulationStressTestResult[];
+  weaknesses: SimulationWeaknessFinding[];
+  integratedModules: SimulationIntegratedModules;
+  reliabilityReport: SimulationReliabilityReport;
+  epistemicBoundary: {
+    simulatedOutputsCount: number;
+    verifiedHistoricalFactsUsedCount: number;
+    distinctionStatement: string;
+  };
+}
+
 
 
 

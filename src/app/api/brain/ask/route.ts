@@ -53,15 +53,15 @@ async function collectPages<T>(fetchPage: (from: number, to: number) => PromiseL
 async function loadLiveContext() {
   const sb = getServerSupabase();
   if (!sb) throw new Error("SUPABASE_NOT_CONFIGURED: server SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.");
-  const [accounts, trades, lessons, tasks, notes, products, signals, logs, workerRes] = await Promise.all([
+  const [accounts, trades, lessons, tasks, notes, products, signalsRes, logsRes, workerRes] = await Promise.all([
     collectPages<Record<string, unknown>>((from, to) => sb.from("account_snapshots").select("*").order("captured_at", { ascending: false }).range(from, to), "account_snapshots"),
     collectPages<TradeRow>((from, to) => sb.from("trades").select("*").order("opened_at", { ascending: false }).range(from, to), "trades"),
     collectPages<LessonRow>((from, to) => sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).range(from, to), "mk_mentality_lessons"),
     collectPages<TaskRow>((from, to) => sb.from("mk_tasks_projects").select("*").order("created_at", { ascending: false }).range(from, to), "mk_tasks_projects"),
     collectPages<NoteRow>((from, to) => sb.from("mk_notes_memory").select("*").order("created_at", { ascending: false }).range(from, to), "mk_notes_memory"),
     collectPages<ProductRow>((from, to) => sb.from("mk_products_os").select("*").order("created_at", { ascending: false }).range(from, to), "mk_products_os"),
-    collectPages<Record<string, unknown>>((from, to) => sb.from("signals").select("*").order("created_at", { ascending: false }).range(from, to), "signals"),
-    collectPages<Record<string, unknown>>((from, to) => sb.from("worker_logs").select("*").order("created_at", { ascending: false }).range(from, to), "worker_logs"),
+    sb.from("signals").select("*").order("created_at", { ascending: false }).limit(250),
+    sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(200),
     sb.from("worker_control").select("ai_worker_running,demo_mode_locked,emergency_close_all,circuit_breaker_tripped,mt5_heartbeat_at,ai_last_scan_at,updated_at,trade_mode,balance,equity,todays_pnl_usd").eq("id", 1).maybeSingle(),
   ]);
   if (workerRes.error) throw new Error(`SUPABASE_WORKER_CONTROL_ERROR: ${workerRes.error.message}`);
@@ -76,8 +76,8 @@ async function loadLiveContext() {
     tasks: tasks as TaskRow[],
     notes: notes as NoteRow[],
     products,
-    signals: signals as Array<Record<string, unknown>>,
-    logs: logs as Array<Record<string, unknown>>,
+    signals: (signalsRes.data || []) as Array<Record<string, unknown>>,
+    logs: (logsRes.data || []) as Array<Record<string, unknown>>,
     worker: workerRes.data as Record<string, unknown> | null,
   };
 }

@@ -100,13 +100,10 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
 
   const fetchSnapshot = useCallback(async () => {
     try {
-      const [apiRes, liveSupabase] = await Promise.all([
-        fetch("/api/dashboard", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(10_000),
-        }).catch(() => null),
-        fetchLiveCoreFromSupabaseClient().catch(() => null),
-      ]);
+      const apiRes = await fetch("/api/dashboard", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
       if (apiRes && apiRes.status === 401) {
         onLockedOut();
         return;
@@ -115,6 +112,10 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
         apiRes && apiRes.ok
           ? ((await apiRes.json().catch(() => null)) as DashboardSnapshot | null)
           : null;
+      // Only query direct Supabase browser client as fallback when /api/dashboard failed
+      const liveSupabase = apiData
+        ? null
+        : await fetchLiveCoreFromSupabaseClient().catch(() => null);
       setSnapshot(
         (prev) =>
           mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, prev) ??
@@ -129,11 +130,15 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
     }
   }, [onLockedOut]);
 
-  // Poll live telemetry every 2.5 seconds + trigger 60s AI Market Brain heartbeat while open
+  // Visibility-aware 20s telemetry poll + 180s AI scan fallback (protects Supabase Free/Nano IO budget)
   useEffect(() => {
     fetchSnapshot();
-    const livePoll = setInterval(fetchSnapshot, 2500);
+    const livePoll = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void fetchSnapshot();
+    }, 20_000);
     const minuteBrain = setInterval(async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         await fetch("/api/worker/analyze", {
           method: "POST",
@@ -143,12 +148,21 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
       } catch {
         // Non-blocking background market scan retry
       }
-      fetchSnapshot();
-    }, 60_000);
+      void fetchSnapshot();
+    }, 180_000);
+    const onVisChange = () => {
+      if (!document.hidden) void fetchSnapshot();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisChange);
+    }
 
     return () => {
       clearInterval(livePoll);
       clearInterval(minuteBrain);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisChange);
+      }
     };
   }, [fetchSnapshot]);
 

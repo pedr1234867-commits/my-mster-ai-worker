@@ -6,6 +6,8 @@ import {
 import { runMemoryAiResearch } from "@/lib/memoryAi";
 import { runMarketResearchAi } from "@/lib/marketResearchAi";
 import { runCriticAiAudit } from "@/lib/criticAi";
+import { runStrategyResearchAi } from "@/lib/strategyResearchAi";
+import { runSimulationAi } from "@/lib/simulationAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   MasterBrainOverview,
@@ -67,18 +69,50 @@ export async function getMasterBrainOverview(
     allMemory,
     briefing,
     memoryAiReport,
-    marketResearchReport,
-    criticReport,
   ] = await Promise.all([
     getMemoryHealthReport(),
     retrieveRelevantMemories({ limit: 200 }),
     symbolFilter && symbolFilter !== "ALL"
       ? runReadOnlyResearchBriefing(symbolFilter)
       : Promise.resolve(null),
-    runMemoryAiResearch({ symbol: symbolFilter, limit: 50 }),
-    runMarketResearchAi({ symbol: symbolFilter, limit: 50 }),
-    runCriticAiAudit({ symbol: symbolFilter, limit: 200 }),
+    runMemoryAiResearch({ symbol: symbolFilter, limit: 200 }),
   ]);
+
+  const marketResearchReport = await runMarketResearchAi(
+    { symbol: symbolFilter, limit: 200 },
+    memoryAiReport
+  );
+
+  const criticReport = await runCriticAiAudit(
+    { symbol: symbolFilter, limit: 200 },
+    {
+      health,
+      rawMemory: allMemory,
+      memoryAiReport,
+      marketReport: marketResearchReport,
+    }
+  );
+
+  const strategyResearchReport = await runStrategyResearchAi(
+    { symbol: symbolFilter, limit: 200 },
+    {
+      health,
+      rawMemory: allMemory,
+      memoryAiReport,
+      marketReport: marketResearchReport,
+      criticReport,
+    }
+  );
+
+  const simulationReport = await runSimulationAi(
+    { seed: 2026, tradesPerRegime: 60, monteCarloRuns: 300 },
+    {
+      memoryAiReport,
+      marketReport: marketResearchReport,
+      criticReport,
+      strategyReport: strategyResearchReport,
+    }
+  );
 
   const effectiveBriefing: MasterBrainResearchBriefing = briefing ?? {
     queriedAt: allMemory.queriedAt,
@@ -224,5 +258,46 @@ export async function getMasterBrainOverview(
       ).length,
       retrievalLatencyMs: criticReport.retrievalLatencyMs,
     },
+    strategyResearchSummary: {
+      status: "ACTIVE_READ_ONLY",
+      hypothesesCount: strategyResearchReport.hypotheses.length,
+      contradictionsCount: strategyResearchReport.contradictions.length,
+      biasFindingsCount: strategyResearchReport.biasAndOverfitFindings.length,
+      syntheticBenchmarksCount:
+        strategyResearchReport.syntheticMethodologyComparison.datasetsTested,
+      bestMethodologyAccuracyPct: Math.max(
+        0,
+        ...strategyResearchReport.syntheticMethodologyComparison.scorecards.map(
+          (s) => s.accuracyPct
+        )
+      ),
+      nonActionableGuardrailPassed:
+        strategyResearchReport.descriptiveReport.nonActionableGuardrailPassed,
+      retrievalLatencyMs: strategyResearchReport.retrievalLatencyMs,
+    },
+    strategyResearchReport,
+    memoryAiReport,
+    marketResearchReport,
+    criticReport,
+    simulationSummary: {
+      status: "ACTIVE_READ_ONLY",
+      completedSimulationsCount:
+        simulationReport.activityMetrics.completedSimulationsCount,
+      totalMonteCarloRuns:
+        simulationReport.activityMetrics.totalMonteCarloRuns,
+      weaknessesCount:
+        simulationReport.activityMetrics.detectedWeaknessesCount,
+      stressTestsSurvivedCount:
+        simulationReport.activityMetrics.stressTestsSurvived,
+      stressTestsTotalCount:
+        simulationReport.activityMetrics.stressTestsExecuted,
+      reliabilityScore:
+        simulationReport.reliabilityReport.overallReliabilityScore,
+      reliabilityBand: simulationReport.reliabilityReport.reliabilityBand,
+      syntheticSeed: simulationReport.query.seed,
+      databaseContacted: false,
+      retrievalLatencyMs: simulationReport.retrievalLatencyMs,
+    },
+    simulationReport,
   };
 }

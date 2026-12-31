@@ -16,6 +16,7 @@ import type { CriticAiReport, CriticTargetModule } from "@/types/system";
 
 interface CriticAiPanelProps {
   selectedSymbol: string;
+  initialReport?: CriticAiReport | null;
 }
 
 type CriticSubView = "FINDINGS" | "CONFIDENCE" | "CHALLENGES" | "SIMULATIONS";
@@ -48,11 +49,14 @@ function severityBadgeClass(sev: "CRITICAL" | "WARN" | "INFO"): string {
   return "bg-cyan-500/20 text-cyan-300 border-cyan-500/40";
 }
 
-export default function CriticAiPanel({ selectedSymbol }: CriticAiPanelProps) {
+export default function CriticAiPanel({
+  selectedSymbol,
+  initialReport,
+}: CriticAiPanelProps) {
   const [subView, setSubView] = useState<CriticSubView>("FINDINGS");
   const [moduleFilter, setModuleFilter] = useState<"ALL" | CriticTargetModule>("ALL");
-  const [report, setReport] = useState<CriticAiReport | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [report, setReport] = useState<CriticAiReport | null>(initialReport ?? null);
+  const [loading, setLoading] = useState<boolean>(initialReport === undefined);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const fetchCritic = useCallback(
@@ -88,8 +92,16 @@ export default function CriticAiPanel({ selectedSymbol }: CriticAiPanelProps) {
   );
 
   useEffect(() => {
+    if (initialReport !== undefined && moduleFilter === "ALL") {
+      if (initialReport) {
+        setReport(initialReport);
+        setLoading(false);
+        setErrorText(null);
+      }
+      return;
+    }
     void fetchCritic(selectedSymbol, moduleFilter);
-  }, [fetchCritic, selectedSymbol, moduleFilter]);
+  }, [fetchCritic, selectedSymbol, moduleFilter, initialReport]);
 
   const cov = report?.coverageDistinction;
   const conf = report?.overallResearchConfidence;

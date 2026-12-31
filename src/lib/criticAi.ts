@@ -1077,10 +1077,26 @@ export async function runCriticAiAudit(
   const hasCriticalDomainFinding = findings.some(
     (f) => f.severity === "CRITICAL" && f.targetModule !== "OFFLINE_SIMULATIONS"
   );
+  const domainWarnFindings = findings.filter(
+    (f) => f.severity === "WARN" && f.targetModule !== "OFFLINE_SIMULATIONS"
+  );
+  const hasSignificantWarnPattern =
+    domainWarnFindings.length >= 2 ||
+    domainWarnFindings.some(
+      (f) => f.category === "CONTRADICTION" || f.category === "OVERCONFIDENCE_BIAS"
+    );
+  const severeSampleDeficit = totalExp > 0 && totalExp < 10;
+  const broadStatisticalUncertainty =
+    totalExp > 0 &&
+    (totalExp < 15 ||
+      (statisticalIntervals.length > 0 &&
+        uncertainRegimeOrSessionIntervals.length / statisticalIntervals.length >= 0.75));
   if (!arithmeticConsistencyPassed) {
     overallScore = Math.min(overallScore, 45);
-  } else if (hasCriticalDomainFinding) {
-    overallScore = Math.min(overallScore, 68);
+  } else if (hasCriticalDomainFinding || severeSampleDeficit) {
+    overallScore = Math.min(overallScore, 64);
+  } else if (hasSignificantWarnPattern || broadStatisticalUncertainty) {
+    overallScore = Math.min(overallScore, 74);
   }
   const overallBand = bandFromScore(overallScore);
 

@@ -40,6 +40,7 @@ import type {
   MarketResearchReport,
   MarketSessionVolatilityBucket,
   MarketVolatilityTier,
+  MemoryAiResearchReport,
   ProfitProtectionOfflineScenario,
   PullbackReversalAnalysis,
 } from "@/types/system";
@@ -294,7 +295,8 @@ function runOfflineProfitProtectionSensitivity(
 }
 
 export async function runMarketResearchAi(
-  query: MarketResearchQuery = {}
+  query: MarketResearchQuery = {},
+  injectedMemoryReport?: MemoryAiResearchReport
 ): Promise<MarketResearchReport> {
   const startedAt = Date.now();
   const normalizedSymbol =
@@ -309,11 +311,13 @@ export async function runMarketResearchAi(
   const sb = getReadOnlySupabase();
 
   const [memoryAiReport, tradesResp, signalsResp] = await Promise.all([
-    runMemoryAiResearch({
-      symbol: normalizedSymbol,
-      sessionTag: normalizedSession,
-      limit: 200,
-    }),
+    injectedMemoryReport
+      ? Promise.resolve(injectedMemoryReport)
+      : runMemoryAiResearch({
+          symbol: normalizedSymbol,
+          sessionTag: normalizedSession,
+          limit: 200,
+        }),
     sb
       ? sb
           .from("trade_history")

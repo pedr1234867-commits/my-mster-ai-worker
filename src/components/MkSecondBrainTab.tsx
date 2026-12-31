@@ -62,7 +62,7 @@ export default function MkSecondBrainTab() {
       setError(e instanceof Error ? e.message : "Could not connect to Supabase.");
     } finally { setLoading(false); }
   }, []);
-  useEffect(() => { void load(); const timer = setInterval(() => void load(), 20000); return () => clearInterval(timer); }, [load]);
+  useEffect(() => { void load(); const timer = setInterval(() => { if (typeof document !== "undefined" && document.hidden) return; void load(); }, 30000); return () => clearInterval(timer); }, [load]);
 
   const post = async (body: Record<string, unknown>) => {
     setSaving(true); setNotice("");
