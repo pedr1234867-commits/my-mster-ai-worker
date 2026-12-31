@@ -27,6 +27,7 @@ import StrategyResearchAiPanel from "@/components/StrategyResearchAiPanel";
 import SimulationAiPanel from "@/components/SimulationAiPanel";
 import LearningAiPanel from "@/components/LearningAiPanel";
 import AiCouncilPanel from "@/components/AiCouncilPanel";
+import MetaLearningAiPanel from "@/components/MetaLearningAiPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -316,6 +317,47 @@ const NEURAL_PATHS: Array<{
     dur: "3.9s",
     delay: "0.9s",
   },
+  // Active Meta-Learning AI (LIVE) neural conduits connecting core, critic, simulation, learning & council
+  {
+    id: "p34",
+    d: "M 200 165 Q 200 232 200 302",
+    stroke: "#22d3ee",
+    particleColor: "#22d3ee",
+    dur: "3.0s",
+    delay: "0.1s",
+  },
+  {
+    id: "p35",
+    d: "M 200 302 Q 160 294 124 274",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "2.8s",
+    delay: "0.4s",
+  },
+  {
+    id: "p36",
+    d: "M 200 302 Q 240 294 276 274",
+    stroke: "#fbbf24",
+    particleColor: "#22d3ee",
+    dur: "2.7s",
+    delay: "0.6s",
+  },
+  {
+    id: "p37",
+    d: "M 200 302 C 305 268, 365 190, 352 92",
+    stroke: "#22d3ee",
+    particleColor: "#fbbf24",
+    dur: "4.0s",
+    delay: "0.8s",
+  },
+  {
+    id: "p38",
+    d: "M 200 302 C 95 235, 95 110, 200 42",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "4.3s",
+    delay: "0.5s",
+  },
 ];
 
 const CORTICAL_NODES: Array<{
@@ -340,6 +382,7 @@ const CORTICAL_NODES: Array<{
   { cx: 336, cy: 230, r: 5.5, color: "#22d3ee", label: "Strategy AI (LIVE)" },
   { cx: 124, cy: 274, r: 5.5, color: "#34d399", label: "Simulation AI (LIVE)" },
   { cx: 276, cy: 274, r: 5.8, color: "#fbbf24", label: "AI Council (LIVE)" },
+  { cx: 200, cy: 302, r: 5.8, color: "#22d3ee", label: "Meta-Learning AI (LIVE)" },
 ];
 
 export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) {
@@ -547,7 +590,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
           <div className="relative flex items-center justify-center py-1">
             <svg
-              viewBox="0 0 400 300"
+              viewBox="0 0 400 324"
               className="w-full max-w-[400px] h-auto select-none"
               role="img"
               aria-label="Animated digital neural brain network"
@@ -667,7 +710,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   np.id === "p30" ||
                   np.id === "p31" ||
                   np.id === "p32" ||
-                  np.id === "p33";
+                  np.id === "p33" ||
+                  np.id === "p34" ||
+                  np.id === "p35" ||
+                  np.id === "p36" ||
+                  np.id === "p37" ||
+                  np.id === "p38";
                 return (
                   <g key={np.id}>
                     <path
@@ -1030,11 +1078,11 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            8 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI + AI Council)
+            9 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI + AI Council + Meta-Learning AI)
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {(overview?.moduleSlots || MASTER_BRAIN_MODULE_SLOTS).map((slot) => {
             const isActive = slot.status === "ACTIVE_READ_ONLY";
             const isMemoryAi = slot.id === "MEMORY_AI";
@@ -1044,13 +1092,14 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             const isSimulationAi = slot.id === "SIMULATION_AI";
             const isLearningAi = slot.id === "LEARNING_AI";
             const isAiCouncil = slot.id === "AI_COUNCIL";
+            const isMetaLearningAi = slot.id === "META_LEARNING_AI";
             return (
               <div
                 key={slot.id}
                 className={`rounded-xl p-3 border transition ${
                   isMemoryAi || isSimulationAi || isLearningAi
                     ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
-                    : isMarketResearchAi
+                    : isMarketResearchAi || isMetaLearningAi
                     ? "bg-cyan-500/10 border-cyan-400/50 shadow-lg shadow-cyan-500/10"
                     : isCriticAi || isAiCouncil
                     ? "bg-amber-400/15 border-amber-400/55 shadow-lg shadow-amber-400/10"
@@ -1069,14 +1118,16 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                     className={`shrink-0 px-1.5 py-0.5 rounded text-[9px] font-mono font-extrabold ${
                       isCriticAi || isAiCouncil
                         ? "bg-amber-400/20 text-amber-300 border border-amber-400/45"
-                        : isMarketResearchAi || isStrategyResearchAi
+                        : isMarketResearchAi || isStrategyResearchAi || isMetaLearningAi
                         ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
                         : isActive
                         ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
                         : "bg-slate-800 text-cyan-300 border border-slate-700"
                     }`}
                   >
-                    {isAiCouncil
+                    {isMetaLearningAi
+                      ? "ACTIVE · PHASE 10"
+                      : isAiCouncil
                       ? "ACTIVE · PHASE 9"
                       : isLearningAi
                       ? "ACTIVE · PHASE 8"
@@ -1144,6 +1195,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
       <AiCouncilPanel
         selectedSymbol={selectedSymbol}
         initialReport={overview?.councilReport ?? null}
+      />
+
+      {/* PHASE 10: ADVANCED META-LEARNING AI PANEL (Read-Only Research Quality Auditor) */}
+      <MetaLearningAiPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.metaLearningReport ?? null}
       />
     </section>
   );

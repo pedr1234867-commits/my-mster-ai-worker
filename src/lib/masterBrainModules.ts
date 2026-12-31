@@ -87,4 +87,15 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
     integrationContract: "GET /api/brain/council -> runAiCouncilDeliberation()",
     accentColor: "gold",
   },
+  {
+    id: "META_LEARNING_AI",
+    name: "Meta-Learning AI",
+    phaseTarget: "Phase 10 (Active)",
+    status: "ACTIVE_READ_ONLY",
+    purpose:
+      "Read-only research meta-auditor evaluating how all Phase 2–9 AI modules learn and reason, detecting statistical biases/overconfidence, benchmarking previous vs current research quality offline, and comparing alternative learning methods without self-modification.",
+    integrationContract:
+      "GET /api/brain/meta-learning -> runMetaLearningAiAudit()",
+    accentColor: "cyan",
+  },
 ];

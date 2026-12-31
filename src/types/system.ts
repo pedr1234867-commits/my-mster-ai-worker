@@ -454,6 +454,7 @@ export type CognitiveAgentModule =
   | "RESEARCH_AI"
   | "LEARNING_AI"
   | "AI_COUNCIL"
+  | "META_LEARNING_AI"
   | "MT5_EXECUTOR";
 
 export type LongTermMemoryCategory =
@@ -633,7 +634,8 @@ export type MasterBrainUpcomingAgentId =
   | "STRATEGY_RESEARCH_AI"
   | "SIMULATION_AI"
   | "LEARNING_AI"
-  | "AI_COUNCIL";
+  | "AI_COUNCIL"
+  | "META_LEARNING_AI";
 
 export interface MasterBrainModuleSlot {
   id: "MASTER_AI_BRAIN" | MasterBrainUpcomingAgentId;
@@ -802,6 +804,22 @@ export interface MasterBrainOverview {
     retrievalLatencyMs: number;
   };
   councilReport?: AiCouncilReport;
+  metaLearningSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    evaluatedModulesCount: number;
+    reasoningErrorsCount: number;
+    outdatedOrIneffectiveCount: number;
+    overallMetaQualityScore: number;
+    overallUncertaintyScore: number;
+    benchmarkDeltaPct: number;
+    unseenMethodologiesTested: number;
+    bestMethodologyId: string;
+    selfModificationBlocked: true;
+    autoActivationBlocked: true;
+    nonActionableGuardrailPassed: boolean;
+    retrievalLatencyMs: number;
+  };
+  metaLearningReport?: MetaLearningAiReport;
 }
 
 // ============================================================================
@@ -2047,6 +2065,169 @@ export interface AiCouncilReport {
   disagreements: CouncilDisagreementItem[];
   unseenSyntheticTests: CouncilSyntheticVerificationTest[];
   researchReport: CouncilResearchReport;
+  epistemicBreakdown: {
+    verifiedFactsCount: number;
+    interpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+}
+
+// ============================================================================
+// PHASE 10 — ADVANCED META-LEARNING AI (Read-Only Research Quality Auditor)
+// ============================================================================
+
+export type MetaEvaluatedModuleId =
+  | CouncilModuleId
+  | "AI_COUNCIL";
+
+export interface MetaModuleEvaluation {
+  moduleId: MetaEvaluatedModuleId;
+  moduleName: string;
+  phaseLabel: string;
+  available: boolean;
+  learningQualityScore: number; // 0-100
+  evidenceDisciplineScore: number; // 0-100
+  overconfidenceRisk: "LOW" | "MODERATE" | "HIGH";
+  uncertaintyScore: number; // 0-100
+  howItLearnsAndReasons: string;
+  repeatedReasoningErrors: string[];
+  statisticalBiasesDetected: string[];
+  learningWeaknesses: string[];
+  epistemicTag: LearningEpistemicCategory;
+}
+
+export interface MetaReasoningErrorFinding {
+  findingId: string;
+  category:
+    | "REPEATED_REASONING_ERROR"
+    | "LEARNING_WEAKNESS"
+    | "STATISTICAL_BIAS"
+    | "OVERCONFIDENCE";
+  severity: "HIGH" | "MODERATE" | "LOW";
+  affectedModules: MetaEvaluatedModuleId[];
+  evidenceRef: string;
+  uncertaintyScore: number;
+  detail: string;
+  epistemicTag: LearningEpistemicCategory;
+}
+
+export interface MetaBenchmarkComparisonRow {
+  benchmarkId: string;
+  benchmarkName: string;
+  previousBaselineScore: number; // 0-100 (naive uncalibrated baseline)
+  currentPipelineScore: number; // 0-100 (Phase 1-10 evidence-weighted pipeline)
+  deltaScore: number;
+  improved: boolean;
+  verifiableEvidenceRef: string;
+  note: string;
+}
+
+export interface MetaKnowledgeAndMethodAudit {
+  auditId: string;
+  auditType:
+    | "OUTDATED_KNOWLEDGE"
+    | "CONTRADICTORY_LESSON"
+    | "INEFFECTIVE_RESEARCH_METHOD";
+  sourceModule: MetaEvaluatedModuleId;
+  title: string;
+  evidenceRef: string;
+  uncertaintyScore: number;
+  readOnlyReviewNote: string;
+  epistemicTag: LearningEpistemicCategory;
+}
+
+export type MetaAlternativeMethodologyId =
+  | "NAIVE_WINRATE_MAXIMIZER"
+  | "UNWEIGHTED_MAJORITY_VOTE"
+  | "STATIC_RULE_EXTRAPOLATION"
+  | "EVIDENCE_WEIGHTED_BAYESIAN_AUDIT";
+
+export interface MetaAlternativeMethodologyScore {
+  methodologyId: MetaAlternativeMethodologyId;
+  methodologyName: string;
+  unseenDatasetsEvaluated: number;
+  correctRejectionsAndAccepts: number;
+  accuracyPct: number;
+  overconfidenceFalsePositives: number;
+  calibrationPenalty: number; // lower is better (0-100)
+  verdict: "RECOMMENDED_FOR_RESEARCH_ONLY" | "CAUTIOUS_SECONDARY" | "REJECTED_BIASED";
+  summary: string;
+}
+
+export interface MetaUnseenSyntheticDatasetResult {
+  datasetId: string;
+  datasetLabel: string;
+  seed: number;
+  expectedBehavior: string;
+  observedWinnerMethodology: MetaAlternativeMethodologyId;
+  naiveFalsePositiveRejected: boolean;
+  passed: boolean;
+  summary: string;
+}
+
+export interface MetaLearningAiQuery {
+  symbol?: string;
+  researchMode?: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  syntheticSeed?: number;
+  limit?: number;
+}
+
+export interface MetaLearningAiReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_META_LEARNING_RESEARCH";
+  researchMode: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  demoModeLocked: true;
+  databaseConnected: boolean;
+  selfModificationBlocked: true;
+  autoActivationBlocked: true;
+  fabricatedImprovementsBlocked: true;
+  query: MetaLearningAiQuery;
+  overallMetaAssessment: {
+    metaQualityScore: number; // 0-100
+    uncertaintyScore: number; // 0-100
+    evaluatedModulesCount: number;
+    unavailableModulesCount: number;
+    previousBaselineAvgScore: number;
+    currentPipelineAvgScore: number;
+    benchmarkDeltaPct: number;
+    regressedOrInsufficientCount: number;
+    summary: string;
+  };
+  integratedFeedback: {
+    criticFeedback: string;
+    simulationFeedback: string;
+    learningFeedback: string;
+    councilFeedback: string;
+  };
+  moduleEvaluations: MetaModuleEvaluation[];
+  reasoningErrorsAndBiases: MetaReasoningErrorFinding[];
+  benchmarkComparison: MetaBenchmarkComparisonRow[];
+  outdatedAndIneffectiveMethods: MetaKnowledgeAndMethodAudit[];
+  alternativeMethodologies: {
+    seed: number;
+    scorecards: MetaAlternativeMethodologyScore[];
+    unseenDatasetResults: MetaUnseenSyntheticDatasetResult[];
+    bestMethodologyId: MetaAlternativeMethodologyId;
+  };
+  transparentImprovementReport: {
+    reportId: string;
+    title: string;
+    generatedAt: string;
+    selfModificationBlocked: true;
+    autoActivationBlocked: true;
+    nonActionableGuardrailPassed: boolean;
+    forbiddenTermsChecked: string[];
+    executiveSummary: string;
+    sections: Array<{
+      sectionTitle: string;
+      epistemicTag: LearningEpistemicCategory;
+      uncertaintyScore: number;
+      evidenceRefs: string[];
+      body: string;
+    }>;
+  };
   epistemicBreakdown: {
     verifiedFactsCount: number;
     interpretationsCount: number;

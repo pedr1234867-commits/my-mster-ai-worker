@@ -10,6 +10,7 @@ import { runStrategyResearchAi } from "@/lib/strategyResearchAi";
 import { runSimulationAi } from "@/lib/simulationAi";
 import { runLearningAiResearch } from "@/lib/learningAi";
 import { runAiCouncilDeliberation } from "@/lib/aiCouncil";
+import { runMetaLearningAiAudit } from "@/lib/metaLearningAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   invalidateCachePrefixes,
@@ -26,6 +27,7 @@ import type {
   MasterBrainSymbolBreakdown,
   MemoryAiResearchReport,
   MemoryRetrievalResult,
+  MetaLearningAiReport,
   SimulationAiReport,
   StrategyResearchReport,
 } from "@/types/system";
@@ -669,6 +671,88 @@ export async function getMasterBrainOverview(
       }
       const councilReport = councilRes.value;
 
+      const fallbackMetaReport: MetaLearningAiReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_META_LEARNING_RESEARCH",
+        researchMode: "LIVE_AND_SYNTHETIC",
+        demoModeLocked: true,
+        databaseConnected: health.databaseConnected,
+        selfModificationBlocked: true,
+        autoActivationBlocked: true,
+        fabricatedImprovementsBlocked: true,
+        query: { symbol: symbolFilter, researchMode: "LIVE_AND_SYNTHETIC", syntheticSeed: 10100, limit: 200 },
+        overallMetaAssessment: {
+          metaQualityScore: 0,
+          uncertaintyScore: 100,
+          evaluatedModulesCount: 0,
+          unavailableModulesCount: 8,
+          previousBaselineAvgScore: 0,
+          currentPipelineAvgScore: 0,
+          benchmarkDeltaPct: 0,
+          regressedOrInsufficientCount: 4,
+          summary: "Meta-Learning AI temporarily isolated.",
+        },
+        integratedFeedback: {
+          criticFeedback: "Isolated fallback.",
+          simulationFeedback: "Isolated fallback.",
+          learningFeedback: "Isolated fallback.",
+          councilFeedback: "Isolated fallback.",
+        },
+        moduleEvaluations: [],
+        reasoningErrorsAndBiases: [],
+        benchmarkComparison: [],
+        outdatedAndIneffectiveMethods: [],
+        alternativeMethodologies: {
+          seed: 10100,
+          scorecards: [],
+          unseenDatasetResults: [],
+          bestMethodologyId: "EVIDENCE_WEIGHTED_BAYESIAN_AUDIT",
+        },
+        transparentImprovementReport: {
+          reportId: "meta_isolated_fallback",
+          title: "Meta-Learning AI (Isolated Fallback)",
+          generatedAt: new Date().toISOString(),
+          selfModificationBlocked: true,
+          autoActivationBlocked: true,
+          nonActionableGuardrailPassed: true,
+          forbiddenTermsChecked: [],
+          executiveSummary: "Meta-Learning AI temporarily isolated.",
+          sections: [],
+        },
+        epistemicBreakdown: {
+          verifiedFactsCount: 0,
+          interpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback.",
+        },
+      };
+
+      const metaRes = await runIsolatedModule(
+        "META_LEARNING_AI",
+        8_000,
+        () =>
+          runMetaLearningAiAudit(
+            { symbol: symbolFilter, limit: 200 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport: memRes.ok ? memoryAiReport : null,
+              marketReport: mktRes.ok ? marketResearchReport : null,
+              criticReport: criticRes.ok ? criticReport : null,
+              strategyReport: stratRes.ok ? strategyResearchReport : null,
+              simulationReport: simRes.ok ? simulationReport : null,
+              learningReport: learnRes.ok ? learningReport : null,
+              councilReport: councilRes.ok ? councilReport : null,
+            }
+          ),
+        fallbackMetaReport
+      );
+      if (!metaRes.ok && metaRes.error) {
+        degradedModules.push({ module: "META_LEARNING_AI", error: metaRes.error });
+      }
+      const metaLearningReport = metaRes.value;
+
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
     string,
@@ -875,6 +959,23 @@ export async function getMasterBrainOverview(
       retrievalLatencyMs: councilReport.retrievalLatencyMs,
     },
     councilReport,
+    metaLearningSummary: {
+      status: "ACTIVE_READ_ONLY",
+      evaluatedModulesCount: metaLearningReport.overallMetaAssessment.evaluatedModulesCount,
+      reasoningErrorsCount: metaLearningReport.reasoningErrorsAndBiases.length,
+      outdatedOrIneffectiveCount: metaLearningReport.outdatedAndIneffectiveMethods.length,
+      overallMetaQualityScore: metaLearningReport.overallMetaAssessment.metaQualityScore,
+      overallUncertaintyScore: metaLearningReport.overallMetaAssessment.uncertaintyScore,
+      benchmarkDeltaPct: metaLearningReport.overallMetaAssessment.benchmarkDeltaPct,
+      unseenMethodologiesTested: metaLearningReport.alternativeMethodologies.scorecards.length,
+      bestMethodologyId: metaLearningReport.alternativeMethodologies.bestMethodologyId,
+      selfModificationBlocked: true,
+      autoActivationBlocked: true,
+      nonActionableGuardrailPassed:
+        metaLearningReport.transparentImprovementReport.nonActionableGuardrailPassed,
+      retrievalLatencyMs: metaLearningReport.retrievalLatencyMs,
+    },
+    metaLearningReport,
   };
     }
   );
