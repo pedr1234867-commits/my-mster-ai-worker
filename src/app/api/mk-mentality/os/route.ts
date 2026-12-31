@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { OWNER_COOKIE_NAME, verifySessionTokenValue } from "@/lib/security";
 import { addSimpleProduct, getMkOsSnapshot, patchMkOsItem, quickAddMkEntry } from "@/lib/mkOperatingSystem";
+import { invalidateCachePrefixes } from "@/lib/resilienceEngine";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     if (body.action === "QUICK_ADD") {
       const created = await quickAddMkEntry(String(body.text || ""));
+      invalidateCachePrefixes(["mk_os_snapshot"]);
       return NextResponse.json({ ok: true, created, ...(await getMkOsSnapshot()) });
     }
     if (body.action === "ADD_PRODUCT") {
@@ -37,6 +39,7 @@ export async function POST(req: NextRequest) {
         selling_price: Math.max(0, Number(body.selling_price) || 0),
         ads_fees_total: Math.max(0, Number(body.ads_fees_total) || 0),
       });
+      invalidateCachePrefixes(["mk_os_snapshot"]);
       return NextResponse.json({ ok: true, created, ...(await getMkOsSnapshot()) });
     }
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
@@ -49,6 +52,7 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     if (body.target !== "TASK" && body.target !== "PRODUCT") return NextResponse.json({ error: "Invalid target." }, { status: 400 });
     await patchMkOsItem(body.target, String(body.id || ""), body.patch || {});
+    invalidateCachePrefixes(["mk_os_snapshot"]);
     return NextResponse.json({ ok: true, ...(await getMkOsSnapshot()) });
   } catch (error) { return fail(error); }
 }

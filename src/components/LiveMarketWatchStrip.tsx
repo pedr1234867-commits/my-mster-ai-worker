@@ -621,8 +621,11 @@ export default function LiveMarketWatchStrip({
   // Live public spot feed refresh (Binance + FX rates) every 4 seconds, strictly read-only client-side
   useEffect(() => {
     let active = true;
-
+    let inFlight = false;
     const pullPublicSpots = async () => {
+      if (!active || inFlight) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      inFlight = true;
       try {
         const [cryptoRes, fxRes] = await Promise.allSettled([
           fetch('https://api.binance.com/api/v3/ticker/24hr?symbols=["BTCUSDT","ETHUSDT","PAXGUSDT"]', {
@@ -695,20 +698,34 @@ export default function LiveMarketWatchStrip({
         }
       } catch {
         // Silent resilience if browser network is restricted
+      } finally {
+        inFlight = false;
       }
     };
 
     void pullPublicSpots();
     const timer = setInterval(() => void pullPublicSpots(), 4500);
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        void pullPublicSpots();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
     return () => {
       active = false;
       clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
     };
   }, [anchoredPrices]);
 
-  // High-frequency crisp live tick responsiveness (every 750ms) so tick markers & wave points stay razor-fresh
+  // High-frequency crisp live tick responsiveness (every 750ms) when tab is active
   useEffect(() => {
     const tickTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       setQuotes((prev) => {
         const next = { ...prev };
         const nowPhase = Date.now() * 0.004;

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { OWNER_COOKIE_NAME, verifySessionTokenValue } from "@/lib/security";
 import { WORKER_HEARTBEAT_GRACE_MS } from "@/lib/dataProtection";
+import { resilientCachedRead } from "@/lib/resilienceEngine";
 import { getServerSupabase } from "@/lib/store";
 import { resolveBuilderSecret } from "@/lib/websiteBuilder";
 
@@ -51,35 +52,47 @@ async function collectPages<T>(fetchPage: (from: number, to: number) => PromiseL
 }
 
 async function loadLiveContext() {
-  const sb = getServerSupabase();
-  if (!sb) throw new Error("SUPABASE_NOT_CONFIGURED: server SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.");
-  const [accounts, trades, lessons, tasks, notes, products, signalsRes, logsRes, workerRes] = await Promise.all([
-    collectPages<Record<string, unknown>>((from, to) => sb.from("account_snapshots").select("*").order("captured_at", { ascending: false }).range(from, to), "account_snapshots"),
-    collectPages<TradeRow>((from, to) => sb.from("trades").select("*").order("opened_at", { ascending: false }).range(from, to), "trades"),
-    collectPages<LessonRow>((from, to) => sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).range(from, to), "mk_mentality_lessons"),
-    collectPages<TaskRow>((from, to) => sb.from("mk_tasks_projects").select("*").order("created_at", { ascending: false }).range(from, to), "mk_tasks_projects"),
-    collectPages<NoteRow>((from, to) => sb.from("mk_notes_memory").select("*").order("created_at", { ascending: false }).range(from, to), "mk_notes_memory"),
-    collectPages<ProductRow>((from, to) => sb.from("mk_products_os").select("*").order("created_at", { ascending: false }).range(from, to), "mk_products_os"),
-    sb.from("signals").select("*").order("created_at", { ascending: false }).limit(250),
-    sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(200),
-    sb.from("worker_control").select("ai_worker_running,demo_mode_locked,emergency_close_all,circuit_breaker_tripped,mt5_heartbeat_at,ai_last_scan_at,updated_at,trade_mode,balance,equity,todays_pnl_usd").eq("id", 1).maybeSingle(),
-  ]);
-  if (workerRes.error) throw new Error(`SUPABASE_WORKER_CONTROL_ERROR: ${workerRes.error.message}`);
-  const accountSnapshots = accounts as Array<Record<string, unknown>>;
-  const allTrades = trades as TradeRow[];
-  return {
-    account: accountSnapshots[0] || null,
-    accountSnapshots,
-    openTrades: allTrades.filter((t) => t.is_open),
-    closedTrades: allTrades.filter((t) => !t.is_open),
-    lessons: lessons as LessonRow[],
-    tasks: tasks as TaskRow[],
-    notes: notes as NoteRow[],
-    products,
-    signals: (signalsRes.data || []) as Array<Record<string, unknown>>,
-    logs: (logsRes.data || []) as Array<Record<string, unknown>>,
-    worker: workerRes.data as Record<string, unknown> | null,
-  };
+  return resilientCachedRead(
+    {
+      key: "brain_ask_context",
+      lkgKey: "brain_ask_context_lkg",
+      ttlMs: 15_000,
+      breakerName: "supabase_brain_ask",
+      timeoutMs: 9000,
+      isHealthyResult: () => true,
+    },
+    async () => {
+      const sb = getServerSupabase();
+      if (!sb) throw new Error("SUPABASE_NOT_CONFIGURED: server SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.");
+      const [accounts, trades, lessons, tasks, notes, products, signalsRes, logsRes, workerRes] = await Promise.all([
+        collectPages<Record<string, unknown>>((from, to) => sb.from("account_snapshots").select("*").order("captured_at", { ascending: false }).range(from, to), "account_snapshots"),
+        collectPages<TradeRow>((from, to) => sb.from("trades").select("*").order("opened_at", { ascending: false }).range(from, to), "trades"),
+        collectPages<LessonRow>((from, to) => sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).range(from, to), "mk_mentality_lessons"),
+        collectPages<TaskRow>((from, to) => sb.from("mk_tasks_projects").select("*").order("created_at", { ascending: false }).range(from, to), "mk_tasks_projects"),
+        collectPages<NoteRow>((from, to) => sb.from("mk_notes_memory").select("*").order("created_at", { ascending: false }).range(from, to), "mk_notes_memory"),
+        collectPages<ProductRow>((from, to) => sb.from("mk_products_os").select("*").order("created_at", { ascending: false }).range(from, to), "mk_products_os"),
+        sb.from("signals").select("id,symbol,timeframe,direction,confidence_score,entry_price,stop_loss,take_profit,status,strategy_used,confluence_count,rationale,created_at").order("created_at", { ascending: false }).limit(60),
+        sb.from("worker_logs").select("id,source,level,message,created_at").order("created_at", { ascending: false }).limit(60),
+        sb.from("worker_control").select("ai_worker_running,demo_mode_locked,emergency_close_all,circuit_breaker_tripped,mt5_heartbeat_at,ai_last_scan_at,updated_at,trade_mode,balance,equity,todays_pnl_usd").eq("id", 1).maybeSingle(),
+      ]);
+      if (workerRes.error) throw new Error(`SUPABASE_WORKER_CONTROL_ERROR: ${workerRes.error.message}`);
+      const accountSnapshots = accounts as Array<Record<string, unknown>>;
+      const allTrades = trades as TradeRow[];
+      return {
+        account: accountSnapshots[0] || null,
+        accountSnapshots,
+        openTrades: allTrades.filter((t) => t.is_open),
+        closedTrades: allTrades.filter((t) => !t.is_open),
+        lessons: lessons as LessonRow[],
+        tasks: tasks as TaskRow[],
+        notes: notes as NoteRow[],
+        products,
+        signals: (signalsRes.data || []) as Array<Record<string, unknown>>,
+        logs: (logsRes.data || []) as Array<Record<string, unknown>>,
+        worker: workerRes.data as Record<string, unknown> | null,
+      };
+    }
+  );
 }
 
 function productTotals(products: ProductRow[]) {

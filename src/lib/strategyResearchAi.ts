@@ -621,20 +621,26 @@ export async function runStrategyResearchAi(
     marketReport = injectedInputs.marketReport;
     criticReport = injectedInputs.criticReport;
   } else if (researchMode === "LIVE_AND_SYNTHETIC") {
-    const [h, rm, memAi, mktAi] = await Promise.all([
+    const [h, rm] = await Promise.all([
       getMemoryHealthReport(),
       retrieveRelevantMemories({
         symbol: normalizedSymbol,
         strategyName: strategyFilter,
         limit,
       }),
-      runMemoryAiResearch({
+    ]);
+    const memAi = await runMemoryAiResearch(
+      {
         symbol: normalizedSymbol,
         strategyName: strategyFilter,
         limit,
-      }),
-      runMarketResearchAi({ symbol: normalizedSymbol, limit }),
-    ]);
+      },
+      { health: h, corpus: rm }
+    );
+    const mktAi = await runMarketResearchAi(
+      { symbol: normalizedSymbol, limit },
+      memAi
+    );
     health = h;
     rawMemory = rm;
     memoryAiReport = memAi;

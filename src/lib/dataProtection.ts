@@ -119,6 +119,10 @@ function normalizeSnapshotShape(raw: DashboardSnapshot): DashboardSnapshot {
     strategyLeaderboard: Array.isArray(raw?.strategyLeaderboard)
       ? raw.strategyLeaderboard
       : [],
+    isStale: Boolean(raw?.isStale),
+    staleReason: raw?.staleReason ?? null,
+    lastSyncedAt: raw?.lastSyncedAt ?? null,
+    circuitState: raw?.circuitState ?? "CLOSED",
   };
 }
 
@@ -129,8 +133,8 @@ function normalizeSnapshotShape(raw: DashboardSnapshot): DashboardSnapshot {
  *   stale or empty fallback snapshots.
  * - Never auto-pauses or flips `ai_worker_running` to `false` due to transient
  *   API/Supabase timeouts, heartbeat latency, or page reload fallbacks.
- * - Always yields a fully populated, crash-safe snapshot when `liveSupabase`
- *   or `apiSnapshot` is partial or delayed.
+ * - Preserves last-known-good telemetry with explicit `isStale: true` flags
+ *   whenever live database connectivity is temporarily degraded.
  */
 export function mergeLiveTelemetryPreservingSnapshot(
   apiSnapshot: DashboardSnapshot | null,
@@ -147,7 +151,18 @@ export function mergeLiveTelemetryPreservingSnapshot(
       : null;
 
   const prevConnected = safePrev?.storageMode === "SUPABASE_CONNECTED";
+  const apiIsFreshConnected =
+    safeApi?.storageMode === "SUPABASE_CONNECTED" && !safeApi?.isStale;
   const apiIsFallback = safeApi?.storageMode !== "SUPABASE_CONNECTED";
+
+  if (apiIsFreshConnected && safeApi) {
+    return {
+      ...safeApi,
+      isStale: false,
+      staleReason: null,
+      lastSyncedAt: safeApi.lastSyncedAt || new Date().toISOString(),
+    };
+  }
 
   const baseRaw =
     prevConnected && (!safeApi || apiIsFallback)
@@ -173,6 +188,12 @@ export function mergeLiveTelemetryPreservingSnapshot(
           safeApi && safeApi.signals.length > 0 ? safeApi.signals : safePrev.signals,
         tasks: safeApi && safeApi.tasks.length > 0 ? safeApi.tasks : safePrev.tasks,
         logs: safeApi && safeApi.logs.length > 0 ? safeApi.logs : safePrev.logs,
+        isStale: true,
+        staleReason:
+          safeApi?.staleReason ||
+          "Database connection temporarily interrupted — preserving last synced live state",
+        lastSyncedAt: safePrev.lastSyncedAt || safeApi?.lastSyncedAt || null,
+        circuitState: safeApi?.circuitState ?? safePrev.circuitState ?? "OPEN",
       };
     }
     return base;
@@ -196,5 +217,9 @@ export function mergeLiveTelemetryPreservingSnapshot(
     mkLessons: Array.isArray(liveSupabase.mkLessons)
       ? liveSupabase.mkLessons
       : base.mkLessons,
+    isStale: false,
+    staleReason: null,
+    lastSyncedAt: new Date().toISOString(),
+    circuitState: "CLOSED",
   };
 }

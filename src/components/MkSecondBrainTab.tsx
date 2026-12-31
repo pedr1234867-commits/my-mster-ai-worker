@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BookOpen, CheckCircle2, Circle, ListTodo, LoaderCircle, Plus, RefreshCw, ShieldCheck, ShoppingBag, Sparkles, TrendingUp, Search, MessageSquare } from "lucide-react";
 
 type Memory = { id: string; entry_type: string; title: string; content: string; tags: string[]; ai_counter_view?: string; created_at: string };
@@ -50,17 +50,25 @@ export default function MkSecondBrainTab() {
   const [askError, setAskError] = useState("");
   const [askResult, setAskResult] = useState<AskResult | null>(null);
   const [askMessages, setAskMessages] = useState<AskChatMessage[]>([]);
+  const loadInFlightRef = useRef<boolean>(false);
 
   const load = useCallback(async () => {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     try {
-      const res = await fetch("/api/mk-mentality/os", { cache: "no-store" });
+      const res = await fetch("/api/mk-mentality/os", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || "Supabase connection required.");
       setData(body as Snapshot); setError("");
     } catch (e) {
-      setData(null);
       setError(e instanceof Error ? e.message : "Could not connect to Supabase.");
-    } finally { setLoading(false); }
+    } finally {
+      loadInFlightRef.current = false;
+      setLoading(false);
+    }
   }, []);
   useEffect(() => { void load(); const timer = setInterval(() => { if (typeof document !== "undefined" && document.hidden) return; void load(); }, 30000); return () => clearInterval(timer); }, [load]);
 

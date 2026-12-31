@@ -310,14 +310,28 @@ export async function runMarketResearchAi(
 
   const sb = getReadOnlySupabase();
 
+  const resolvedMemoryReport = injectedMemoryReport
+    ? injectedMemoryReport
+    : await runMemoryAiResearch({
+        symbol: normalizedSymbol,
+        sessionTag: normalizedSession,
+        limit: 200,
+      });
+
+  const neededSignalIds = Array.from(
+    new Set(
+      resolvedMemoryReport.episodicMemories
+        .map((m) =>
+          typeof m.experience.market_conditions?.signal_id === "string"
+            ? m.experience.market_conditions.signal_id
+            : null
+        )
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
   const [memoryAiReport, tradesResp, signalsResp] = await Promise.all([
-    injectedMemoryReport
-      ? Promise.resolve(injectedMemoryReport)
-      : runMemoryAiResearch({
-          symbol: normalizedSymbol,
-          sessionTag: normalizedSession,
-          limit: 200,
-        }),
+    Promise.resolve(resolvedMemoryReport),
     sb
       ? sb
           .from("trade_history")
@@ -327,12 +341,11 @@ export async function runMarketResearchAi(
           .order("closed_at", { ascending: false })
           .limit(250)
       : Promise.resolve({ data: null, error: null }),
-    sb
+    sb && neededSignalIds.length > 0
       ? sb
           .from("signals")
           .select("id,symbol,timeframe,atr_value,rsi_14,ema_20,ema_50,ema_200")
-          .order("created_at", { ascending: false })
-          .limit(400)
+          .in("id", neededSignalIds)
       : Promise.resolve({ data: null, error: null }),
   ]);
 

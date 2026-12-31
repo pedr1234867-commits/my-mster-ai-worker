@@ -1,5 +1,11 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import {
+  canAttemptCircuit,
+  recordCircuitFailure,
+  recordCircuitSuccess,
+  retryWithExponentialBackoff,
+} from "@/lib/resilienceEngine";
+import {
   ClosedTrade,
   MkMentalityLesson,
   OpenPosition,
@@ -18,23 +24,68 @@ export const SUPABASE_PUBLIC_ANON_KEY = (
 
 let browserClient: SupabaseClient | null = null;
 
-export const noStoreFetch: typeof fetch = (input, init) => {
-  const timeoutSignal =
-    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(6500)
-      : undefined;
-  let signal = init?.signal;
-  if (timeoutSignal) {
-    if (signal && typeof (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any === "function") {
-      signal = (AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }).any([
-        signal,
-        timeoutSignal,
-      ]);
-    } else if (!signal) {
-      signal = timeoutSignal;
-    }
+function combineSignals(a?: AbortSignal | null, b?: AbortSignal): AbortSignal | undefined {
+  if (!a && !b) return undefined;
+  if (a && !b) return a;
+  if (!a && b) return b;
+  if (typeof (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any === "function") {
+    return (AbortSignal as unknown as { any: (signals: AbortSignal[]) => AbortSignal }).any([
+      a!,
+      b!,
+    ]);
   }
-  return fetch(input, { ...init, cache: "no-store", ...(signal ? { signal } : {}) });
+  return b;
+}
+
+export const noStoreFetch: typeof fetch = async (input, init) => {
+  const method = (init?.method || "GET").toUpperCase();
+  const isIdempotentRead = method === "GET" || method === "HEAD";
+  const breakerName = "supabase_http";
+
+  if (isIdempotentRead && !canAttemptCircuit(breakerName)) {
+    throw new Error("SUPABASE_CIRCUIT_OPEN_COOLDOWN");
+  }
+
+  const executeOnce = async (): Promise<Response> => {
+    const timeoutSignal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(5500)
+        : undefined;
+    const signal = combineSignals(init?.signal, timeoutSignal);
+    const res = await fetch(input, {
+      ...init,
+      cache: "no-store",
+      ...(signal ? { signal } : {}),
+    });
+    if (isIdempotentRead && (res.status >= 500 || res.status === 429)) {
+      throw new Error(`SUPABASE_HTTP_${res.status}`);
+    }
+    return res;
+  };
+
+  try {
+    const res = isIdempotentRead
+      ? await retryWithExponentialBackoff(() => executeOnce(), {
+          maxAttempts: 3,
+          baseDelayMs: 220,
+          maxDelayMs: 1400,
+          shouldRetry: () => !init?.signal?.aborted,
+        })
+      : await executeOnce();
+
+    if (res.ok || res.status < 500) {
+      recordCircuitSuccess(breakerName);
+    }
+    return res;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    recordCircuitFailure(breakerName, msg, {
+      failureThreshold: 4,
+      baseCooldownMs: 10_000,
+      maxCooldownMs: 45_000,
+    });
+    throw err;
+  }
 };
 
 export function getBrowserSupabase(): SupabaseClient | null {

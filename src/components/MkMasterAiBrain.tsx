@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
   Brain,
   CheckCircle2,
   Cpu,
@@ -262,30 +263,84 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
   const [selectedSymbol, setSelectedSymbol] = useState<string>("ALL");
   const [loading, setLoading] = useState<boolean>(true);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const inFlightRef = useRef<boolean>(false);
 
-  const loadMasterBrain = useCallback(async (symbol: string) => {
+  const LKG_BRAIN_KEY = "exness_lkg_master_brain_v1";
+
+  const loadMasterBrain = useCallback(async (symbol: string, forceRefresh = false) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setLoading(true);
     setErrorText(null);
     try {
-      const qs = symbol && symbol !== "ALL" ? `?symbol=${encodeURIComponent(symbol)}` : "";
-      const res = await fetch(`/api/brain/master${qs}`, { cache: "no-store" });
+      const params = new URLSearchParams();
+      if (symbol && symbol !== "ALL") params.set("symbol", symbol);
+      if (forceRefresh) params.set("force", "1");
+      const qs = params.toString() ? `?${params.toString()}` : "";
+      const res = await fetch(`/api/brain/master${qs}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
         throw new Error(errBody?.error || `HTTP ${res.status}`);
       }
       const data = (await res.json()) as MasterBrainOverview;
       setOverview(data);
+      if (typeof window !== "undefined" && data.databaseConnected && !data.isStale) {
+        try {
+          window.localStorage.setItem(
+            `${LKG_BRAIN_KEY}_${symbol || "ALL"}`,
+            JSON.stringify(data)
+          );
+        } catch {
+          // Ignore quota errors
+        }
+      }
     } catch (err) {
-      setErrorText(
-        err instanceof Error ? err.message : "Read-only Master Brain query failed."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Read-only Master Brain query failed.";
+      setErrorText(msg);
+      if (typeof window !== "undefined") {
+        try {
+          const cached = window.localStorage.getItem(
+            `${LKG_BRAIN_KEY}_${symbol || "ALL"}`
+          );
+          if (cached) {
+            const parsed = JSON.parse(cached) as MasterBrainOverview;
+            setOverview((prev) =>
+              prev ?? {
+                ...parsed,
+                isStale: true,
+                staleReason: msg,
+              }
+            );
+          }
+        } catch {
+          // Ignore malformed cache
+        }
+      }
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadMasterBrain(selectedSymbol);
+    if (typeof window !== "undefined") {
+      try {
+        const cached = window.localStorage.getItem(
+          `${LKG_BRAIN_KEY}_${selectedSymbol || "ALL"}`
+        );
+        if (cached) {
+          setOverview(JSON.parse(cached) as MasterBrainOverview);
+          setLoading(false);
+        }
+      } catch {
+        // Ignore malformed cache
+      }
+    }
+    void loadMasterBrain(selectedSymbol, false);
   }, [loadMasterBrain, selectedSymbol]);
 
   const fallbackCounts = useMemo(() => {
@@ -364,7 +419,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void loadMasterBrain(selectedSymbol)}
+            onClick={() => void loadMasterBrain(selectedSymbol, true)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-900/90 hover:bg-slate-800 text-cyan-200 border border-cyan-500/35 transition disabled:opacity-50"
           >
@@ -374,9 +429,22 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
         </div>
       </div>
 
-      {errorText && (
-        <div className="relative z-10 mt-3 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-200">
-          Read-only Master Brain notice: {errorText} (Showing live MK Mentality rule counts below.)
+      {(errorText || overview?.isStale) && (
+        <div className="relative z-10 mt-3 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-100 flex items-center justify-between gap-3">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>
+              <strong>STALE AI TELEMETRY:</strong>{" "}
+              {errorText || overview?.staleReason || "Database connection interrupted"} — preserving last verified research snapshot
+              {overview?.lastSyncedAt ? ` (${new Date(overview.lastSyncedAt).toLocaleString()})` : ""}.
+            </span>
+          </span>
+        </div>
+      )}
+
+      {overview?.degradedModules && overview.degradedModules.length > 0 && (
+        <div className="relative z-10 mt-3 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs text-amber-200">
+          Module Fault Isolation Active: {overview.degradedModules.map((d) => d.module).join(", ")} temporarily degraded — all remaining AI modules remain operational.
         </div>
       )}
 

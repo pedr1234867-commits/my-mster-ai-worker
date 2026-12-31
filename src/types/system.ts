@@ -436,6 +436,10 @@ export interface DashboardSnapshot {
   logs: WorkerLog[];
   mkLessons: MkMentalityLesson[];
   strategyLeaderboard?: StrategyLeaderboardRow[];
+  isStale?: boolean;
+  staleReason?: string | null;
+  lastSyncedAt?: string | null;
+  circuitState?: "CLOSED" | "OPEN" | "HALF_OPEN";
 }
 
 // ============================================================================
@@ -673,6 +677,10 @@ export interface MasterBrainOverview {
   accountLogin: string;
   databaseConnected: boolean;
   writeAccessMode: "SERVICE_ROLE_FULL" | "READ_ONLY_ANON";
+  isStale?: boolean;
+  staleReason?: string | null;
+  lastSyncedAt?: string | null;
+  degradedModules?: Array<{ module: string; error: string }>;
   integritySummary: {
     passedCount: number;
     totalCount: number;

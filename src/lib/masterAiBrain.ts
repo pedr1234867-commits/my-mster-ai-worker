@@ -10,9 +10,20 @@ import { runStrategyResearchAi } from "@/lib/strategyResearchAi";
 import { runSimulationAi } from "@/lib/simulationAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
+  invalidateCachePrefixes,
+  resilientCachedRead,
+  runIsolatedModule,
+} from "@/lib/resilienceEngine";
+import type {
+  CriticAiReport,
+  MarketResearchReport,
   MasterBrainOverview,
   MasterBrainResearchBriefing,
   MasterBrainSymbolBreakdown,
+  MemoryAiResearchReport,
+  MemoryRetrievalResult,
+  SimulationAiReport,
+  StrategyResearchReport,
 } from "@/types/system";
 
 /**
@@ -59,76 +70,461 @@ export async function runReadOnlyResearchBriefing(
   };
 }
 
-export async function getMasterBrainOverview(
-  symbolFilter?: string
-): Promise<MasterBrainOverview> {
-  const startedAt = Date.now();
-
-  const [
-    health,
-    allMemory,
-    briefing,
-    memoryAiReport,
-  ] = await Promise.all([
-    getMemoryHealthReport(),
-    retrieveRelevantMemories({ limit: 200 }),
+function buildBriefingFromMemory(
+  allMemory: MemoryRetrievalResult,
+  symbolFilter: string | undefined,
+  startedAt: number
+): MasterBrainResearchBriefing {
+  const normalizedSymbol =
     symbolFilter && symbolFilter !== "ALL"
-      ? runReadOnlyResearchBriefing(symbolFilter)
-      : Promise.resolve(null),
-    runMemoryAiResearch({ symbol: symbolFilter, limit: 200 }),
-  ]);
+      ? symbolFilter.trim().toUpperCase()
+      : undefined;
+  const exps = normalizedSymbol
+    ? allMemory.experiences.filter((e) => e.symbol === normalizedSymbol)
+    : allMemory.experiences;
+  const rules = normalizedSymbol
+    ? allMemory.longTermRules.filter((r) => !r.symbol || r.symbol === normalizedSymbol)
+    : allMemory.longTermRules;
+  const shortTerms = normalizedSymbol
+    ? allMemory.shortTermContext.filter((s) => !s.symbol || s.symbol === normalizedSymbol)
+    : allMemory.shortTermContext;
+  const wins = exps.filter((e) => e.outcome === "WIN").length;
+  const losses = exps.filter((e) => e.outcome === "LOSS").length;
+  const netPnlUsd = Number(exps.reduce((s, e) => s + e.pnl_usd, 0).toFixed(2));
+  const signalMatchedCount = exps.filter(
+    (e) => e.market_conditions?.observation_status === "SIGNAL_MATCHED"
+  ).length;
 
-  const marketResearchReport = await runMarketResearchAi(
-    { symbol: symbolFilter, limit: 200 },
-    memoryAiReport
-  );
-
-  const criticReport = await runCriticAiAudit(
-    { symbol: symbolFilter, limit: 200 },
-    {
-      health,
-      rawMemory: allMemory,
-      memoryAiReport,
-      marketReport: marketResearchReport,
-    }
-  );
-
-  const strategyResearchReport = await runStrategyResearchAi(
-    { symbol: symbolFilter, limit: 200 },
-    {
-      health,
-      rawMemory: allMemory,
-      memoryAiReport,
-      marketReport: marketResearchReport,
-      criticReport,
-    }
-  );
-
-  const simulationReport = await runSimulationAi(
-    { seed: 2026, tradesPerRegime: 60, monteCarloRuns: 300 },
-    {
-      memoryAiReport,
-      marketReport: marketResearchReport,
-      criticReport,
-      strategyReport: strategyResearchReport,
-    }
-  );
-
-  const effectiveBriefing: MasterBrainResearchBriefing = briefing ?? {
+  return {
     queriedAt: allMemory.queriedAt,
     queryDurationMs: Math.max(1, Date.now() - startedAt),
-    symbolFilter: "ALL",
-    matchedExperiences: allMemory.stats.matchedExperiences,
-    wins: allMemory.stats.wins,
-    losses: allMemory.stats.losses,
-    winRatePct: allMemory.stats.winRatePct,
-    netPnlUsd: allMemory.stats.netPnlUsd,
-    signalMatchedCount: allMemory.stats.signalMatchedCount,
-    activeLongTermRulesCount: allMemory.longTermRules.length,
-    shortTermCheckpointsCount: allMemory.shortTermContext.length,
-    topLongTermRules: allMemory.longTermRules.slice(0, 6),
-    recentExperiences: allMemory.experiences.slice(0, 6),
+    symbolFilter: normalizedSymbol || "ALL",
+    matchedExperiences: exps.length,
+    wins,
+    losses,
+    winRatePct: exps.length > 0 ? Number(((wins / exps.length) * 100).toFixed(1)) : 0,
+    netPnlUsd,
+    signalMatchedCount,
+    activeLongTermRulesCount: rules.length,
+    shortTermCheckpointsCount: shortTerms.length,
+    topLongTermRules: rules.slice(0, 6),
+    recentExperiences: exps.slice(0, 6),
   };
+}
+
+export async function getMasterBrainOverview(
+  symbolFilter?: string,
+  forceRefresh = false
+): Promise<MasterBrainOverview> {
+  const normalizedFilter =
+    symbolFilter && symbolFilter !== "ALL"
+      ? symbolFilter.trim().toUpperCase()
+      : "ALL";
+  const cacheKey = `master_brain_overview:${normalizedFilter}`;
+  if (forceRefresh) {
+    invalidateCachePrefixes(["master_brain_overview:"]);
+  }
+
+  return resilientCachedRead<MasterBrainOverview>(
+    {
+      key: cacheKey,
+      lkgKey: `${cacheKey}_lkg`,
+      ttlMs: 30_000,
+      breakerName: "supabase_brain",
+      timeoutMs: 14_000,
+      isHealthyResult: (r) => r.databaseConnected,
+      onStaleFallback: (lkg, reason) => {
+        if (lkg) {
+          return {
+            ...lkg.value,
+            isStale: true,
+            staleReason: reason,
+            lastSyncedAt: lkg.syncedAt,
+          };
+        }
+        throw new Error(reason);
+      },
+    },
+    async () => {
+      const startedAt = Date.now();
+      const degradedModules: Array<{ module: string; error: string }> = [];
+
+      const [health, allMemory] = await Promise.all([
+        getMemoryHealthReport(),
+        retrieveRelevantMemories({ limit: 200 }),
+      ]);
+
+      const effectiveBriefing = buildBriefingFromMemory(
+        allMemory,
+        symbolFilter,
+        startedAt
+      );
+
+      const fallbackMemoryAiReport: MemoryAiResearchReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_RESEARCH",
+        demoModeLocked: health.demoModeLocked,
+        databaseConnected: health.databaseConnected,
+        query: { symbol: symbolFilter, limit: 200 },
+        episodicMemories: [],
+        semanticClusters: [],
+        workingMemory: {
+          shortTermCheckpoints: [],
+          activeContextSummary: "Memory AI temporarily degraded; fallback active.",
+          focusTicket: null,
+          appliedFilters: [],
+        },
+        associativeMatches: {
+          anchorTicket: null,
+          anchorSummary: "Memory AI temporarily degraded; fallback active.",
+          matches: [],
+        },
+        qualityAudit: {
+          totalCheckedExperiences: 0,
+          totalCheckedLongTermRules: 0,
+          incompleteCount: 0,
+          contradictoryCount: 0,
+          outdatedCount: 0,
+          unsupportedCount: 0,
+          traceabilityCoveragePct: 0,
+          issues: [],
+        },
+        reliabilitySummary: {
+          verifiedFactsCount: 0,
+          aiInterpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback while Memory AI recovers.",
+        },
+      };
+
+      const memRes = await runIsolatedModule(
+        "MEMORY_AI",
+        8_000,
+        () =>
+          runMemoryAiResearch(
+            { symbol: symbolFilter, limit: 200 },
+            { health, corpus: allMemory }
+          ),
+        fallbackMemoryAiReport
+      );
+      if (!memRes.ok && memRes.error) {
+        degradedModules.push({ module: "MEMORY_AI", error: memRes.error });
+      }
+      const memoryAiReport = memRes.value;
+
+      const fallbackMarketReport: MarketResearchReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_RESEARCH",
+        demoModeLocked: health.demoModeLocked,
+        databaseConnected: health.databaseConnected,
+        researchDisclaimer: "Market Research AI temporarily degraded; isolated fallback.",
+        query: { symbol: symbolFilter, limit: 200 },
+        totalAnalyzedExperiences: 0,
+        evidenceCoveragePct: 0,
+        regimeSummaries: [],
+        sessionVolatility: [],
+        conditionComparisons: [],
+        pullbackReversal: {
+          tpHitCount: 0,
+          tpHitNetPnlUsd: 0,
+          trailedSlWinCount: 0,
+          trailedSlWinNetPnlUsd: 0,
+          slHitLossCount: 0,
+          slHitLossNetPnlUsd: 0,
+          circuitBreakerCount: 0,
+          circuitBreakerNetPnlUsd: 0,
+          observedSlSlippageEvents: [],
+          avgWinDurationMin: 0,
+          avgLossDurationMin: 0,
+          intraTradeMfeAvailable: false,
+          uncertaintyNote: "Isolated fallback while Market Research AI recovers.",
+        },
+        profitProtectionResearch: {
+          descriptiveDisclaimer: "Market Research AI temporarily degraded; isolated fallback.",
+          currentPolicyObserved: {
+            activationThresholdUsd: 10,
+            lockRatio: 0.5,
+            totalTrades: 0,
+            reachableTpAtOrAbove10Count: 0,
+            unreachableTpBelow10Count: 0,
+            unreachablePct: 0,
+            bySymbol: [],
+          },
+          offlineScenarios: [],
+        },
+        dataQuality: {
+          incompleteCount: 0,
+          conflictingCount: 0,
+          unreliableCount: 0,
+          issues: [],
+        },
+        reliabilitySummary: {
+          verifiedFactsCount: 0,
+          aiInterpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback while Market Research AI recovers.",
+        },
+        samples: [],
+      };
+
+      const mktRes = await runIsolatedModule(
+        "MARKET_RESEARCH_AI",
+        8_000,
+        () => runMarketResearchAi({ symbol: symbolFilter, limit: 200 }, memoryAiReport),
+        fallbackMarketReport
+      );
+      if (!mktRes.ok && mktRes.error) {
+        degradedModules.push({ module: "MARKET_RESEARCH_AI", error: mktRes.error });
+      }
+      const marketResearchReport = mktRes.value;
+
+      const fallbackCriticReport: CriticAiReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_CRITIC",
+        demoModeLocked: health.demoModeLocked,
+        databaseConnected: health.databaseConnected,
+        criticDisclaimer: "Critic AI temporarily isolated.",
+        query: { symbol: symbolFilter, limit: 200 },
+        overallResearchConfidence: {
+          score: 0,
+          band: "LOW",
+          explanation: "Critic AI temporarily isolated.",
+        },
+        arithmeticConsistencyPassed: false,
+        coverageDistinction: {
+          totalExperiences: 0,
+          baseTradeAndHashCount: 0,
+          baseTradeAndHashPct: 0,
+          fullSignalLinkageCount: 0,
+          fullSignalLinkagePct: 0,
+          fullLessonLinkageCount: 0,
+          fullLessonLinkagePct: 0,
+          fullEndToEndProvenanceCount: 0,
+          fullEndToEndProvenancePct: 0,
+          missingSignalIdTickets: [],
+          reconciliationNote: "Isolated fallback.",
+          epistemicTag: "VERIFIED_FACT",
+        },
+        statisticalIntervals: [],
+        moduleReviews: [],
+        findings: [],
+        counterevidenceChallenges: [],
+        simulationWeaknesses: [],
+        reasoningArchitecture: {
+          ruleBasedChecks: [],
+          statisticalAndReasoningAudits: [],
+          distinctionNote: "Isolated fallback.",
+        },
+        infrastructureSafetyAdvisories: [],
+        epistemicBreakdown: {
+          verifiedFactsCount: 0,
+          aiInterpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback.",
+        },
+      };
+
+      const criticRes = await runIsolatedModule(
+        "CRITIC_AI",
+        8_000,
+        () =>
+          runCriticAiAudit(
+            { symbol: symbolFilter, limit: 200 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport,
+              marketReport: marketResearchReport,
+            }
+          ),
+        fallbackCriticReport
+      );
+      if (!criticRes.ok && criticRes.error) {
+        degradedModules.push({ module: "CRITIC_AI", error: criticRes.error });
+      }
+      const criticReport = criticRes.value;
+
+      const fallbackStrategyReport: StrategyResearchReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_EDUCATIONAL_RESEARCH",
+        researchMode: "LIVE_AND_SYNTHETIC",
+        demoModeLocked: health.demoModeLocked,
+        databaseConnected: health.databaseConnected,
+        query: { symbol: symbolFilter, limit: 200 },
+        hypotheses: [],
+        contradictions: [],
+        biasAndOverfitFindings: [],
+        syntheticMethodologyComparison: {
+          seed: 2026,
+          datasetsTested: 0,
+          evaluations: [],
+          scorecards: [],
+        },
+        integratedReviews: {
+          memoryAiReview: {
+            available: false,
+            traceabilityCoveragePct: 0,
+            episodicCount: 0,
+            semanticClustersCount: 0,
+            activeLossRulesCount: 0,
+            contradictionsCount: 0,
+            keyNote: "Isolated fallback.",
+          },
+          marketResearchReview: {
+            available: false,
+            analyzedCount: 0,
+            dominantRegime: "UNCERTAIN",
+            profitLockUnreachablePct: 0,
+            intraTradeMfeAvailable: false,
+            dataQualityIssuesCount: 0,
+            keyNote: "Isolated fallback.",
+          },
+          criticAiReview: {
+            available: false,
+            overallConfidenceScore: 0,
+            confidenceBand: "LOW",
+            arithmeticConsistencyPassed: false,
+            uncertainIntervalsCount: 0,
+            criticalFindingsCount: 0,
+            warnFindingsCount: 0,
+            keyNote: "Isolated fallback.",
+          },
+          crossModuleConsensusNote: "Strategy Research AI temporarily isolated.",
+        },
+        researchLimitations: ["Strategy Research AI temporarily isolated."],
+        descriptiveReport: {
+          reportId: "strategy_isolated_fallback",
+          title: "Strategy Research AI (Isolated Fallback)",
+          generatedAt: new Date().toISOString(),
+          educationalDisclaimer: "Isolated fallback.",
+          executiveSummary: "Strategy Research AI temporarily degraded.",
+          methodologyNote: "Isolated fallback.",
+          sections: [],
+          nonActionableGuardrailPassed: true,
+          forbiddenTermsChecked: [],
+        },
+        epistemicBreakdown: {
+          verifiedFactsCount: 0,
+          aiInterpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback.",
+        },
+      };
+
+      const stratRes = await runIsolatedModule(
+        "STRATEGY_RESEARCH_AI",
+        8_000,
+        () =>
+          runStrategyResearchAi(
+            { symbol: symbolFilter, limit: 200 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport,
+              marketReport: marketResearchReport,
+              criticReport,
+            }
+          ),
+        fallbackStrategyReport
+      );
+      if (!stratRes.ok && stratRes.error) {
+        degradedModules.push({
+          module: "STRATEGY_RESEARCH_AI",
+          error: stratRes.error,
+        });
+      }
+      const strategyResearchReport = stratRes.value;
+
+      const fallbackSimulationReport: SimulationAiReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "OFFLINE_SYNTHETIC_SIMULATION",
+        dataOrigin: "SYNTHETIC_SIMULATION",
+        databaseContacted: false,
+        demoModeLocked: true,
+        query: { seed: 2026, tradesPerRegime: 60, monteCarloRuns: 300, focusRegime: "ALL" },
+        activityMetrics: {
+          completedSimulationsCount: 0,
+          totalSyntheticTradesSimulated: 0,
+          totalMonteCarloRuns: 0,
+          stressTestsExecuted: 0,
+          stressTestsSurvived: 0,
+          detectedWeaknessesCount: 0,
+        },
+        regimeScenarios: [],
+        stressTests: [],
+        weaknesses: [],
+        integratedModules: {
+          memoryAi: {
+            available: false,
+            episodicCount: 0,
+            traceabilityCoveragePct: 0,
+            note: "Isolated fallback.",
+          },
+          marketResearchAi: {
+            available: false,
+            dominantRegime: "UNCERTAIN",
+            intraTradeMfeAvailable: false,
+            note: "Isolated fallback.",
+          },
+          criticAi: {
+            available: false,
+            confidenceScore: 0,
+            confidenceBand: "LOW",
+            findingsCount: 0,
+            note: "Isolated fallback.",
+          },
+          strategyResearchAi: {
+            available: false,
+            hypothesesCount: 0,
+            rigorousMethodologyAccuracyPct: 0,
+            biasFindingsCount: 0,
+            note: "Isolated fallback.",
+          },
+          crossModuleSimulationSynthesis: "Simulation AI temporarily isolated.",
+        },
+        reliabilityReport: {
+          reportId: "simulation_isolated_fallback",
+          title: "Simulation AI (Isolated Fallback)",
+          generatedAt: new Date().toISOString(),
+          overallReliabilityScore: 0,
+          reliabilityBand: "LOW",
+          historicalFactDistinctionNotice: "Isolated fallback.",
+          executiveSummary: "Simulation AI temporarily degraded.",
+          sections: [],
+          nonActionableGuardrailPassed: true,
+          forbiddenTermsChecked: [],
+        },
+        epistemicBoundary: {
+          simulatedOutputsCount: 0,
+          verifiedHistoricalFactsUsedCount: 0,
+          distinctionStatement: "Isolated fallback.",
+        },
+      };
+
+      const simRes = await runIsolatedModule(
+        "SIMULATION_AI",
+        8_000,
+        () =>
+          runSimulationAi(
+            { seed: 2026, tradesPerRegime: 60, monteCarloRuns: 300 },
+            {
+              memoryAiReport,
+              marketReport: marketResearchReport,
+              criticReport,
+              strategyReport: strategyResearchReport,
+            }
+          ),
+        fallbackSimulationReport
+      );
+      if (!simRes.ok && simRes.error) {
+        degradedModules.push({ module: "SIMULATION_AI", error: simRes.error });
+      }
+      const simulationReport = simRes.value;
 
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
@@ -170,6 +566,10 @@ export async function getMasterBrainOverview(
     accountLogin: health.accountLogin,
     databaseConnected: health.databaseConnected,
     writeAccessMode: health.writeAccessMode,
+    isStale: false,
+    staleReason: null,
+    lastSyncedAt: new Date().toISOString(),
+    degradedModules,
     integritySummary: {
       passedCount,
       totalCount,
@@ -300,4 +700,6 @@ export async function getMasterBrainOverview(
     },
     simulationReport,
   };
+    }
+  );
 }

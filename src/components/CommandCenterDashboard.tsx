@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertOctagon,
+  AlertTriangle,
   BarChart3,
   Bot,
   Brain,
@@ -91,6 +92,12 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
   const [creatingTask, setCreatingTask] = useState(false);
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
 
+  const LKG_STORAGE_KEY = "exness_lkg_dashboard_v1";
+  const inFlightRef = useRef<boolean>(false);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const consecutiveErrorsRef = useRef<number>(0);
+  const workerRunningRef = useRef<boolean>(true);
+
   const showNotice = useCallback((type: "ok" | "warn" | "crit", text: string) => {
     setToast({ type, text });
     setTimeout(() => {
@@ -98,47 +105,146 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
     }, 4500);
   }, []);
 
-  const fetchSnapshot = useCallback(async () => {
+  const persistLkg = useCallback((snap: DashboardSnapshot) => {
+    if (
+      typeof window === "undefined" ||
+      snap.storageMode !== "SUPABASE_CONNECTED" ||
+      snap.isStale
+    ) {
+      return;
+    }
     try {
-      const apiRes = await fetch("/api/dashboard", {
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => null);
-      if (apiRes && apiRes.status === 401) {
-        onLockedOut();
-        return;
-      }
-      const apiData =
-        apiRes && apiRes.ok
-          ? ((await apiRes.json().catch(() => null)) as DashboardSnapshot | null)
-          : null;
-      // Only query direct Supabase browser client as fallback when /api/dashboard failed
-      const liveSupabase = apiData
-        ? null
-        : await fetchLiveCoreFromSupabaseClient().catch(() => null);
-      setSnapshot(
-        (prev) =>
-          mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, prev) ??
-          prev ??
-          createSafeInitialSnapshot()
-      );
+      const compact: DashboardSnapshot = {
+        ...snap,
+        signals: snap.signals.slice(0, 20),
+        logs: snap.logs.slice(0, 30),
+        tradeHistory: snap.tradeHistory.slice(0, 150),
+      };
+      window.localStorage.setItem(LKG_STORAGE_KEY, JSON.stringify(compact));
     } catch {
-      // Resilient background retry — never auto-pause worker or freeze on loading screen
-      setSnapshot((prev) => prev ?? createSafeInitialSnapshot());
-    } finally {
+      // Ignore storage quota issues
+    }
+  }, []);
+
+  const readLkg = useCallback((): DashboardSnapshot | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem(LKG_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as DashboardSnapshot;
+      if (parsed && parsed.storageMode === "SUPABASE_CONNECTED" && parsed.control) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed local cache
+    }
+    return null;
+  }, []);
+
+  const fetchSnapshot = useCallback(
+    async (forceRefresh = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      try {
+        const url = forceRefresh ? "/api/dashboard?force=1" : "/api/dashboard";
+        const apiRes = await fetch(url, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null);
+        if (apiRes && apiRes.status === 401) {
+          onLockedOut();
+          return;
+        }
+        const apiData =
+          apiRes && apiRes.ok
+            ? ((await apiRes.json().catch(() => null)) as DashboardSnapshot | null)
+            : null;
+        // Only query direct Supabase browser client as fallback when /api/dashboard failed or returned stale
+        const needsBrowserFallback =
+          !apiData || apiData.storageMode !== "SUPABASE_CONNECTED" || Boolean(apiData.isStale);
+        const liveSupabase = needsBrowserFallback
+          ? await fetchLiveCoreFromSupabaseClient().catch(() => null)
+          : null;
+
+        setSnapshot((prev) => {
+          const basePrev = prev ?? readLkg();
+          const merged =
+            mergeLiveTelemetryPreservingSnapshot(apiData, liveSupabase, basePrev) ??
+            basePrev ??
+            createSafeInitialSnapshot();
+
+          const isDegraded =
+            merged.storageMode !== "SUPABASE_CONNECTED" || Boolean(merged.isStale);
+          if (isDegraded) {
+            consecutiveErrorsRef.current = Math.min(4, consecutiveErrorsRef.current + 1);
+          } else {
+            consecutiveErrorsRef.current = 0;
+            persistLkg(merged);
+          }
+          workerRunningRef.current = Boolean(merged.control?.ai_worker_running);
+          return merged;
+        });
+      } catch {
+        consecutiveErrorsRef.current = Math.min(4, consecutiveErrorsRef.current + 1);
+        setSnapshot((prev) => {
+          const lkg = prev ?? readLkg();
+          if (lkg) {
+            return {
+              ...lkg,
+              isStale: true,
+              staleReason:
+                "Live dashboard request failed — preserving last synced live state",
+            };
+          }
+          return {
+            ...createSafeInitialSnapshot(),
+            isStale: true,
+            staleReason: "Live dashboard request failed — awaiting reconnection",
+          };
+        });
+      } finally {
+        inFlightRef.current = false;
+        setLoading(false);
+      }
+    },
+    [onLockedOut, persistLkg, readLkg]
+  );
+
+  // Hydrate immediate Last-Known-Good telemetry on mount (zero $0 flash), then poll with visibility-gating & exponential backoff
+  useEffect(() => {
+    const cachedLkg = readLkg();
+    if (cachedLkg) {
+      workerRunningRef.current = Boolean(cachedLkg.control?.ai_worker_running);
+      setSnapshot({
+        ...cachedLkg,
+        isStale: false,
+      });
       setLoading(false);
     }
-  }, [onLockedOut]);
 
-  // Visibility-aware 20s telemetry poll + 180s AI scan fallback (protects Supabase Free/Nano IO budget)
-  useEffect(() => {
-    fetchSnapshot();
-    const livePoll = setInterval(() => {
-      if (typeof document !== "undefined" && document.hidden) return;
-      void fetchSnapshot();
-    }, 20_000);
+    let cancelled = false;
+    const scheduleNextPoll = () => {
+      if (cancelled) return;
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+      const errCount = consecutiveErrorsRef.current;
+      const nextDelayMs =
+        errCount === 0
+          ? 20_000
+          : Math.min(90_000, 20_000 * Math.pow(1.6, errCount));
+      pollTimerRef.current = setTimeout(async () => {
+        if (cancelled) return;
+        if (typeof document === "undefined" || !document.hidden) {
+          await fetchSnapshot(false);
+        }
+        scheduleNextPoll();
+      }, nextDelayMs);
+    };
+
+    void fetchSnapshot(false).then(() => scheduleNextPoll());
+
     const minuteBrain = setInterval(async () => {
       if (typeof document !== "undefined" && document.hidden) return;
+      if (!workerRunningRef.current) return;
       try {
         await fetch("/api/worker/analyze", {
           method: "POST",
@@ -148,23 +254,27 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
       } catch {
         // Non-blocking background market scan retry
       }
-      void fetchSnapshot();
+      void fetchSnapshot(false);
     }, 180_000);
+
     const onVisChange = () => {
-      if (!document.hidden) void fetchSnapshot();
+      if (!document.hidden) {
+        void fetchSnapshot(false);
+      }
     };
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisChange);
     }
 
     return () => {
-      clearInterval(livePoll);
+      cancelled = true;
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
       clearInterval(minuteBrain);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisChange);
       }
     };
-  }, [fetchSnapshot]);
+  }, [fetchSnapshot, readLkg]);
 
   async function handleToggleWorker() {
     if (!snapshot || togglingWorker) return;
@@ -478,6 +588,37 @@ export default function CommandCenterDashboard({ onLockedOut }: CommandCenterDas
             <span>{toast.text}</span>
             <button onClick={() => setToast(null)} className="text-xs opacity-75 hover:opacity-100">
               Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Stale-Data & Temporary Database Outage Warning Banner */}
+      {(snapshot?.isStale || storageMode !== "SUPABASE_CONNECTED") && (
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-3">
+          <div className="px-4 py-3 rounded-xl border border-amber-400/50 bg-amber-500/15 text-amber-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm">
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-amber-200">
+                  STALE DATA MODE — Database Connection Interrupted
+                </p>
+                <p className="text-[11px] sm:text-xs text-amber-100/90 mt-0.5">
+                  Preserving your last successfully retrieved live balances, positions, and trade history
+                  {snapshot?.lastSyncedAt
+                    ? ` (last live sync: ${new Date(snapshot.lastSyncedAt).toLocaleString()})`
+                    : ""}
+                  . {snapshot?.staleReason ? `Reason: ${snapshot.staleReason}` : "Automatic reconnection is active."}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchSnapshot(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Reconnect Now
             </button>
           </div>
         </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -37,24 +37,49 @@ export default function MemoryHealthPanel({ onStatusMessage }: MemoryHealthPanel
   const [filterOutcome, setFilterOutcome] = useState<string>("ALL");
   const [retrieval, setRetrieval] = useState<MemoryRetrievalResult | null>(null);
   const [retrieving, setRetrieving] = useState(false);
+  const [staleWarning, setStaleWarning] = useState<string | null>(null);
+  const healthInFlightRef = useRef<boolean>(false);
+  const retrieveInFlightRef = useRef<boolean>(false);
 
   const loadHealth = useCallback(async () => {
+    if (healthInFlightRef.current) return;
+    healthInFlightRef.current = true;
     setLoading(true);
     try {
-      const res = await fetch("/api/memory/health", { cache: "no-store" });
+      const res = await fetch("/api/memory/health", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      });
       if (res.ok) {
         const data = (await res.json()) as MemoryHealthReport;
         setHealth(data);
+        if (data.databaseConnected) {
+          setStaleWarning(null);
+          if (typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem("exness_lkg_memory_health_v1", JSON.stringify(data));
+            } catch {
+              // Ignore quota errors
+            }
+          }
+        } else {
+          setStaleWarning("Database disconnected — showing last preserved memory health snapshot.");
+        }
+      } else {
+        setStaleWarning(`Memory Health refresh HTTP ${res.status} — showing last known good state.`);
       }
     } catch {
-      // Preserve last loaded state on transient failure
+      setStaleWarning("Temporary connection outage — preserving last retrieved memory health state.");
     } finally {
+      healthInFlightRef.current = false;
       setLoading(false);
     }
   }, []);
 
   const runRetrievalQuery = useCallback(
     async (sym = filterSymbol, out = filterOutcome) => {
+      if (retrieveInFlightRef.current) return;
+      retrieveInFlightRef.current = true;
       setRetrieving(true);
       try {
         const params = new URLSearchParams();
@@ -63,12 +88,16 @@ export default function MemoryHealthPanel({ onStatusMessage }: MemoryHealthPanel
         params.set("limit", "15");
         const res = await fetch(`/api/memory/retrieve?${params.toString()}`, {
           cache: "no-store",
+          signal: AbortSignal.timeout(10_000),
         });
         if (res.ok) {
           const data = (await res.json()) as MemoryRetrievalResult;
           setRetrieval(data);
         }
+      } catch {
+        // Preserve last retrieved corpus on transient failure
       } finally {
+        retrieveInFlightRef.current = false;
         setRetrieving(false);
       }
     },
@@ -76,6 +105,17 @@ export default function MemoryHealthPanel({ onStatusMessage }: MemoryHealthPanel
   );
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const cached = window.localStorage.getItem("exness_lkg_memory_health_v1");
+        if (cached) {
+          setHealth(JSON.parse(cached) as MemoryHealthReport);
+          setLoading(false);
+        }
+      } catch {
+        // Ignore malformed local cache
+      }
+    }
     void loadHealth();
     void runRetrievalQuery("ALL", "ALL");
   }, [loadHealth, runRetrievalQuery]);
@@ -126,6 +166,12 @@ export default function MemoryHealthPanel({ onStatusMessage }: MemoryHealthPanel
 
   return (
     <div className="space-y-5">
+      {staleWarning && (
+        <div className="px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/45 text-xs text-amber-100 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+          <span>{staleWarning}</span>
+        </div>
+      )}
       {/* Header Banner */}
       <div className="bg-[#0B0F17] border border-emerald-500/30 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>

@@ -1,4 +1,8 @@
 import "server-only";
+import {
+  invalidateCachePrefixes,
+  resilientCachedRead,
+} from "@/lib/resilienceEngine";
 import { getServerSupabase } from "@/lib/store";
 import type { MkEcomProduct, MkLifeTask, MkMemoryEntry, MkMentalityLesson } from "@/types/system";
 
@@ -63,28 +67,40 @@ export async function getMkOsSnapshot(): Promise<{
   ecomProducts: MkEcomProduct[];
   lessons: MkMentalityLesson[];
 }> {
-  const client = db();
-  const [mem, tasks, journal, products, lessons] = await Promise.all([
-    client.from("mk_notes_memory").select("*").order("created_at", { ascending: false }).limit(200),
-    client.from("mk_tasks_projects").select("*").order("created_at", { ascending: false }).limit(200),
-    client.from("mk_trading_journal").select("*").order("opened_at", { ascending: false }).limit(500),
-    client.from("mk_products_os").select("*").order("created_at", { ascending: false }).limit(200),
-    client.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
-  ]);
-  return {
-    storageMode: "SUPABASE_CONNECTED",
-    memories: ensure(mem.data, mem.error, "mk_notes_memory") as MkMemoryEntry[],
-    lifeTasks: ensure(tasks.data, tasks.error, "mk_tasks_projects") as MkLifeTask[],
-    tradingJournal: ensure(journal.data, journal.error, "mk_trading_journal") as Record<string, unknown>[],
-    ecomProducts: (ensure(products.data, products.error, "mk_products_os") as MkEcomProduct[]).map((p) => ({
-      ...p,
-      landed_cost: Number(p.landed_cost ?? p.unit_product_cost ?? 0),
-      ads_fees_total: Number(p.ads_fees_total ?? 0),
-      selling_price: Number(p.selling_price ?? 0),
-      units_sold: Number(p.units_sold ?? 0),
-    } as MkEcomProduct)),
-    lessons: ensure(lessons.data, lessons.error, "mk_mentality_lessons") as MkMentalityLesson[],
-  };
+  return resilientCachedRead(
+    {
+      key: "mk_os_snapshot",
+      lkgKey: "mk_os_snapshot_lkg",
+      ttlMs: 20_000,
+      breakerName: "supabase_mk_os",
+      timeoutMs: 8000,
+      isHealthyResult: () => true,
+    },
+    async () => {
+      const client = db();
+      const [mem, tasks, journal, products, lessons] = await Promise.all([
+        client.from("mk_notes_memory").select("*").order("created_at", { ascending: false }).limit(200),
+        client.from("mk_tasks_projects").select("*").order("created_at", { ascending: false }).limit(200),
+        client.from("mk_trading_journal").select("*").order("opened_at", { ascending: false }).limit(500),
+        client.from("mk_products_os").select("*").order("created_at", { ascending: false }).limit(200),
+        client.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
+      ]);
+      return {
+        storageMode: "SUPABASE_CONNECTED",
+        memories: ensure(mem.data, mem.error, "mk_notes_memory") as MkMemoryEntry[],
+        lifeTasks: ensure(tasks.data, tasks.error, "mk_tasks_projects") as MkLifeTask[],
+        tradingJournal: ensure(journal.data, journal.error, "mk_trading_journal") as Record<string, unknown>[],
+        ecomProducts: (ensure(products.data, products.error, "mk_products_os") as MkEcomProduct[]).map((p) => ({
+          ...p,
+          landed_cost: Number(p.landed_cost ?? p.unit_product_cost ?? 0),
+          ads_fees_total: Number(p.ads_fees_total ?? 0),
+          selling_price: Number(p.selling_price ?? 0),
+          units_sold: Number(p.units_sold ?? 0),
+        } as MkEcomProduct)),
+        lessons: ensure(lessons.data, lessons.error, "mk_mentality_lessons") as MkMentalityLesson[],
+      };
+    }
+  );
 }
 
 export async function quickAddMkEntry(text: string) {

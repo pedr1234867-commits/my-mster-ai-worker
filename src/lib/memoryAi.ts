@@ -10,8 +10,10 @@ import type {
   MemoryAiResearchQuery,
   MemoryAiResearchReport,
   MemoryEvidenceLink,
+  MemoryHealthReport,
   MemoryQualityAuditReport,
   MemoryQualityIssue,
+  MemoryRetrievalResult,
   SemanticKnowledgeCluster,
   TradeExperienceRecord,
 } from "@/types/system";
@@ -495,14 +497,20 @@ function buildQualityAudit(
 }
 
 export async function runMemoryAiResearch(
-  query: MemoryAiResearchQuery = {}
+  query: MemoryAiResearchQuery = {},
+  injectedInputs?: {
+    health: MemoryHealthReport;
+    corpus: MemoryRetrievalResult;
+  }
 ): Promise<MemoryAiResearchReport> {
   const startedAt = Date.now();
 
-  const [health, corpus] = await Promise.all([
-    getMemoryHealthReport(),
-    retrieveRelevantMemories({ limit: 200 }),
-  ]);
+  const [health, corpus] = injectedInputs
+    ? [injectedInputs.health, injectedInputs.corpus]
+    : await Promise.all([
+        getMemoryHealthReport(),
+        retrieveRelevantMemories({ limit: 200 }),
+      ]);
 
   const allExperiences = corpus.experiences;
   const allLongTermRules = corpus.longTermRules;

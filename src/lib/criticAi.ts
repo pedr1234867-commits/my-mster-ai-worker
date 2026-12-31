@@ -87,19 +87,32 @@ export async function runCriticAiAudit(
       : undefined;
   const limit = Math.min(Math.max(Number(query.limit) || 200, 20), 250);
 
-  const [health, rawMemory, memoryAiReport, marketReport] = injectedInputs
-    ? [
-        injectedInputs.health,
-        injectedInputs.rawMemory,
-        injectedInputs.memoryAiReport,
-        injectedInputs.marketReport,
-      ]
-    : await Promise.all([
-        getMemoryHealthReport(),
-        retrieveRelevantMemories({ symbol: normalizedSymbol, limit }),
-        runMemoryAiResearch({ symbol: normalizedSymbol, limit }),
-        runMarketResearchAi({ symbol: normalizedSymbol, limit }),
-      ]);
+  let health: MemoryHealthReport;
+  let rawMemory: MemoryRetrievalResult;
+  let memoryAiReport: MemoryAiResearchReport;
+  let marketReport: MarketResearchReport;
+
+  if (injectedInputs) {
+    health = injectedInputs.health;
+    rawMemory = injectedInputs.rawMemory;
+    memoryAiReport = injectedInputs.memoryAiReport;
+    marketReport = injectedInputs.marketReport;
+  } else {
+    const [h, rm] = await Promise.all([
+      getMemoryHealthReport(),
+      retrieveRelevantMemories({ symbol: normalizedSymbol, limit }),
+    ]);
+    health = h;
+    rawMemory = rm;
+    memoryAiReport = await runMemoryAiResearch(
+      { symbol: normalizedSymbol, limit },
+      { health: h, corpus: rm }
+    );
+    marketReport = await runMarketResearchAi(
+      { symbol: normalizedSymbol, limit },
+      memoryAiReport
+    );
+  }
 
   const episodic = memoryAiReport.episodicMemories;
   const totalExp = episodic.length;

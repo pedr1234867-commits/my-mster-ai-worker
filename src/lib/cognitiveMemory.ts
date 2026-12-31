@@ -18,6 +18,10 @@ import {
   ShortTermMemoryRecord,
   TradeExperienceRecord,
 } from "@/types/system";
+import {
+  invalidateCachePrefixes,
+  resilientCachedRead,
+} from "@/lib/resilienceEngine";
 import { getServerSupabase } from "@/lib/store";
 import {
   noStoreFetch,
@@ -275,69 +279,92 @@ export const PHASE1_AGENT_MODULES: Array<{
 // ============================================================================
 // 1. MEMORY HEALTH MONITORING REPORT (100% Real DB Counts + Honest Diagnostics)
 // ============================================================================
-export async function getMemoryHealthReport(): Promise<MemoryHealthReport> {
-  const { client: sb, writeAccessMode } = getMemorySupabase();
-  const checkedAt = new Date().toISOString();
-  const localBackups = listLocalBackupFiles();
-
-  if (!sb) {
-    return {
-      checkedAt,
-      databaseConnected: false,
-      storageMode: "SERVER_ENCRYPTED_MEMORY",
-      writeAccessMode,
-      demoModeLocked: true,
-      accountLogin: "Exness Demo #475060612",
-      counts: {
-        tradeHistoryTotal: 0,
-        tradeWins: 0,
-        tradeLosses: 0,
-        tradeBreakevens: 0,
-        mkLessonsTotal: 0,
-        mkActiveRules: 0,
-        mkJournalTotal: 0,
-        openPositionsTotal: 0,
-        experiencesTotal: 0,
-        signalMatchedExperiences: 0,
-        shortTermMemoriesTotal: 0,
-        longTermMemoriesTotal: 0,
-        backupsTotal: localBackups.length,
-      },
-      integrityChecks: [
-        {
-          name: "Supabase Connectivity",
-          passed: false,
-          detail: "Supabase client is not configured in environment.",
-        },
-      ],
-      missingDataDiagnostics: [
-        {
-          field: "supabase_connection",
-          affectedCount: 1,
-          status: "EXPLAINED_NO_FAKE_DATA",
-          detail: "Live Supabase unavailable; refusing to fabricate fallback trade history.",
-        },
-      ],
-      latestBackup: localBackups[0]
-        ? {
-            id: localBackups[0].data.id,
-            backup_label: localBackups[0].data.backup_label,
-            backup_type: localBackups[0].data.backup_type,
-            source_environment: localBackups[0].data.source_environment,
-            checksum_sha256: localBackups[0].data.checksum_sha256,
-            counts: localBackups[0].data.counts,
-            verified: localBackups[0].data.verified,
-            notes: localBackups[0].data.notes,
-            created_by: localBackups[0].data.created_by,
-            created_at: localBackups[0].data.created_at,
-            storage_location: "WORKSPACE_LOCAL_FILE",
-          }
-        : null,
-      recentBackups: [],
-      recentExperiences: [],
-      activeAgentModules: PHASE1_AGENT_MODULES,
-    };
+export async function getMemoryHealthReport(
+  forceRefresh = false
+): Promise<MemoryHealthReport> {
+  if (forceRefresh) {
+    invalidateCachePrefixes(["memory_health_report"]);
   }
+
+  return resilientCachedRead<MemoryHealthReport>(
+    {
+      key: "memory_health_report",
+      lkgKey: "memory_health_report_lkg",
+      ttlMs: 30_000,
+      breakerName: "supabase_memory",
+      timeoutMs: 9000,
+      isHealthyResult: (r) => r.databaseConnected,
+      onStaleFallback: (lkg, reason) => {
+        if (lkg) {
+          return {
+            ...lkg.value,
+            checkedAt: new Date().toISOString(),
+            missingDataDiagnostics: [
+              ...lkg.value.missingDataDiagnostics.filter(
+                (d) => d.field !== "supabase_stale_fallback"
+              ),
+              {
+                field: "supabase_stale_fallback",
+                affectedCount: 1,
+                status: "EXPLAINED_NO_FAKE_DATA",
+                detail: `Preserving last verified Memory Health snapshot (${lkg.syncedAt}) during transient DB outage: ${reason}`,
+              },
+            ],
+          };
+        }
+        const localBackups = listLocalBackupFiles();
+        return {
+          checkedAt: new Date().toISOString(),
+          databaseConnected: false,
+          storageMode: "SERVER_ENCRYPTED_MEMORY",
+          writeAccessMode: getMemorySupabase().writeAccessMode,
+          demoModeLocked: true,
+          accountLogin: "Exness Demo #475060612",
+          counts: {
+            tradeHistoryTotal: 0,
+            tradeWins: 0,
+            tradeLosses: 0,
+            tradeBreakevens: 0,
+            mkLessonsTotal: 0,
+            mkActiveRules: 0,
+            mkJournalTotal: 0,
+            openPositionsTotal: 0,
+            experiencesTotal: 0,
+            signalMatchedExperiences: 0,
+            shortTermMemoriesTotal: 0,
+            longTermMemoriesTotal: 0,
+            backupsTotal: localBackups.length,
+          },
+          integrityChecks: [
+            {
+              name: "Live Supabase Database Connectivity",
+              passed: false,
+              detail: `Temporary outage: ${reason}`,
+            },
+          ],
+          missingDataDiagnostics: [
+            {
+              field: "supabase_connection",
+              affectedCount: 1,
+              status: "EXPLAINED_NO_FAKE_DATA",
+              detail: `Live Supabase unavailable (${reason}); refusing to fabricate fallback trade history.`,
+            },
+          ],
+          latestBackup: null,
+          recentBackups: [],
+          recentExperiences: [],
+          activeAgentModules: PHASE1_AGENT_MODULES,
+        };
+      },
+    },
+    async () => {
+      const { client: sb, writeAccessMode } = getMemorySupabase();
+      const checkedAt = new Date().toISOString();
+      const localBackups = listLocalBackupFiles();
+
+      if (!sb) {
+        throw new Error("Supabase client is not configured in environment.");
+      }
 
   const [
     ctrlRes,
@@ -535,6 +562,8 @@ export async function getMemoryHealthReport(): Promise<MemoryHealthReport> {
     recentExperiences: experiences.slice(0, 12),
     activeAgentModules: PHASE1_AGENT_MODULES,
   };
+    }
+  );
 }
 
 // ============================================================================
@@ -1100,93 +1129,125 @@ export async function upsertLongTermMemory(input: {
 export async function retrieveRelevantMemories(
   query: MemoryRetrievalQuery = {}
 ): Promise<MemoryRetrievalResult> {
-  const { client: sb } = getMemorySupabase();
   const limit = Math.min(200, Math.max(1, Number(query.limit ?? 30)));
-  const queriedAt = new Date().toISOString();
+  const cacheKey = `memory_corpus:${JSON.stringify({
+    symbol: query.symbol ?? null,
+    side: query.side ?? null,
+    timeframe: query.timeframe ?? null,
+    sessionTag: query.sessionTag ?? null,
+    strategyName: query.strategyName ?? null,
+    outcome: query.outcome ?? null,
+    category: query.category ?? null,
+    agentModule: query.agentModule ?? null,
+    limit,
+  })}`;
 
-  if (!sb) {
-    return {
-      queriedAt,
-      query,
-      experiences: [],
-      longTermRules: [],
-      shortTermContext: [],
-      stats: {
-        matchedExperiences: 0,
-        wins: 0,
-        losses: 0,
-        winRatePct: 0,
-        netPnlUsd: 0,
-        signalMatchedCount: 0,
+  return resilientCachedRead<MemoryRetrievalResult>(
+    {
+      key: cacheKey,
+      lkgKey: `${cacheKey}_lkg`,
+      ttlMs: 30_000,
+      breakerName: "supabase_memory",
+      timeoutMs: 9000,
+      isHealthyResult: (r) =>
+        r.experiences.length > 0 || r.longTermRules.length > 0 || r.shortTermContext.length > 0,
+      onStaleFallback: (lkg) => {
+        if (lkg) return lkg.value;
+        return {
+          queriedAt: new Date().toISOString(),
+          query,
+          experiences: [],
+          longTermRules: [],
+          shortTermContext: [],
+          stats: {
+            matchedExperiences: 0,
+            wins: 0,
+            losses: 0,
+            winRatePct: 0,
+            netPnlUsd: 0,
+            signalMatchedCount: 0,
+          },
+        };
       },
-    };
-  }
-
-  let expQuery = sb
-    .from("ai_memory_experiences")
-    .select("*")
-    .order("closed_at", { ascending: false })
-    .limit(limit);
-  if (query.symbol) expQuery = expQuery.eq("symbol", query.symbol);
-  if (query.side) expQuery = expQuery.eq("side", query.side);
-  if (query.timeframe) expQuery = expQuery.eq("timeframe", query.timeframe);
-  if (query.sessionTag) expQuery = expQuery.eq("session_tag", query.sessionTag);
-  if (query.strategyName) expQuery = expQuery.eq("strategy_name", query.strategyName);
-  if (query.outcome) expQuery = expQuery.eq("outcome", query.outcome);
-
-  let ltQuery = sb
-    .from("ai_memory_long_term")
-    .select("*")
-    .eq("is_active", true)
-    .order("confidence_score", { ascending: false })
-    .limit(limit);
-  if (query.symbol) ltQuery = ltQuery.eq("symbol", query.symbol);
-  if (query.timeframe) ltQuery = ltQuery.eq("timeframe", query.timeframe);
-  if (query.sessionTag) ltQuery = ltQuery.eq("session_tag", query.sessionTag);
-  if (query.strategyName) ltQuery = ltQuery.eq("strategy_name", query.strategyName);
-  if (query.category) ltQuery = ltQuery.eq("category", query.category);
-  if (query.agentModule) ltQuery = ltQuery.eq("agent_module", query.agentModule);
-
-  let stQuery = sb
-    .from("ai_memory_short_term")
-    .select("*")
-    .order("importance", { ascending: false })
-    .order("updated_at", { ascending: false })
-    .limit(20);
-  if (query.symbol) stQuery = stQuery.eq("symbol", query.symbol);
-  if (query.agentModule) stQuery = stQuery.eq("agent_module", query.agentModule);
-
-  const [expRes, ltRes, stRes] = await Promise.all([expQuery, ltQuery, stQuery]);
-
-  const experiences = ((expRes.data || []) as Record<string, unknown>[]).map(normalizeExperience);
-  const longTermRules = ((ltRes.data || []) as Record<string, unknown>[]).map(normalizeLongTerm);
-  const shortTermContext = ((stRes.data || []) as Record<string, unknown>[]).map(normalizeShortTerm);
-
-  const wins = experiences.filter((e) => e.outcome === "WIN").length;
-  const losses = experiences.filter((e) => e.outcome === "LOSS").length;
-  const netPnlUsd = Number(
-    experiences.reduce((sum, e) => sum + e.pnl_usd, 0).toFixed(2)
-  );
-  const signalMatchedCount = experiences.filter(
-    (e) => e.market_conditions?.observation_status === "SIGNAL_MATCHED"
-  ).length;
-
-  return {
-    queriedAt,
-    query,
-    experiences,
-    longTermRules,
-    shortTermContext,
-    stats: {
-      matchedExperiences: experiences.length,
-      wins,
-      losses,
-      winRatePct:
-        experiences.length > 0
-          ? Number(((wins / experiences.length) * 100).toFixed(1))
-          : 0,
-      netPnlUsd,
-      signalMatchedCount,
     },
-  };
+    async () => {
+      const { client: sb } = getMemorySupabase();
+      const queriedAt = new Date().toISOString();
+
+      if (!sb) {
+        throw new Error("Supabase client unavailable for retrieveRelevantMemories");
+      }
+
+      let expQuery = sb
+        .from("ai_memory_experiences")
+        .select("*")
+        .order("closed_at", { ascending: false })
+        .limit(limit);
+      if (query.symbol) expQuery = expQuery.eq("symbol", query.symbol);
+      if (query.side) expQuery = expQuery.eq("side", query.side);
+      if (query.timeframe) expQuery = expQuery.eq("timeframe", query.timeframe);
+      if (query.sessionTag) expQuery = expQuery.eq("session_tag", query.sessionTag);
+      if (query.strategyName) expQuery = expQuery.eq("strategy_name", query.strategyName);
+      if (query.outcome) expQuery = expQuery.eq("outcome", query.outcome);
+
+      let ltQuery = sb
+        .from("ai_memory_long_term")
+        .select("*")
+        .eq("is_active", true)
+        .order("confidence_score", { ascending: false })
+        .limit(limit);
+      if (query.symbol) ltQuery = ltQuery.eq("symbol", query.symbol);
+      if (query.timeframe) ltQuery = ltQuery.eq("timeframe", query.timeframe);
+      if (query.sessionTag) ltQuery = ltQuery.eq("session_tag", query.sessionTag);
+      if (query.strategyName) ltQuery = ltQuery.eq("strategy_name", query.strategyName);
+      if (query.category) ltQuery = ltQuery.eq("category", query.category);
+      if (query.agentModule) ltQuery = ltQuery.eq("agent_module", query.agentModule);
+
+      let stQuery = sb
+        .from("ai_memory_short_term")
+        .select("*")
+        .order("importance", { ascending: false })
+        .order("updated_at", { ascending: false })
+        .limit(20);
+      if (query.symbol) stQuery = stQuery.eq("symbol", query.symbol);
+      if (query.agentModule) stQuery = stQuery.eq("agent_module", query.agentModule);
+
+      const [expRes, ltRes, stRes] = await Promise.all([expQuery, ltQuery, stQuery]);
+      if (expRes.error) {
+        throw new Error(`retrieveRelevantMemories experiences error: ${expRes.error.message}`);
+      }
+
+      const experiences = ((expRes.data || []) as Record<string, unknown>[]).map(normalizeExperience);
+      const longTermRules = ((ltRes.data || []) as Record<string, unknown>[]).map(normalizeLongTerm);
+      const shortTermContext = ((stRes.data || []) as Record<string, unknown>[]).map(normalizeShortTerm);
+
+      const wins = experiences.filter((e) => e.outcome === "WIN").length;
+      const losses = experiences.filter((e) => e.outcome === "LOSS").length;
+      const netPnlUsd = Number(
+        experiences.reduce((sum, e) => sum + e.pnl_usd, 0).toFixed(2)
+      );
+      const signalMatchedCount = experiences.filter(
+        (e) => e.market_conditions?.observation_status === "SIGNAL_MATCHED"
+      ).length;
+
+      return {
+        queriedAt,
+        query,
+        experiences,
+        longTermRules,
+        shortTermContext,
+        stats: {
+          matchedExperiences: experiences.length,
+          wins,
+          losses,
+          winRatePct:
+            experiences.length > 0
+              ? Number(((wins / experiences.length) * 100).toFixed(1))
+              : 0,
+          netPnlUsd,
+          signalMatchedCount,
+        },
+      };
+    }
+  );
 }

@@ -14,6 +14,11 @@ import {
 import { buildLessonFromClosedTrade } from "@/lib/mkMentality";
 import { computeStrategyLeaderboard } from "@/lib/marketAnalysis";
 import {
+  invalidateCachePrefixes,
+  resilientCachedRead,
+  setCachedValue,
+} from "@/lib/resilienceEngine";
+import {
   normalizeClosedTrade,
   normalizeMkLesson,
   normalizeOpenPosition,
@@ -254,138 +259,249 @@ function inferSignalStrategy(sig: AISignal): AISignal {
   };
 }
 
+let lastAutoIndexCheckTs = 0;
+
 // ============================================================================
 // Unified Data Access Layer (Uses Supabase when configured, else Server Vault)
 // ============================================================================
-export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
-  const sbConn = getDashboardReadSupabase();
-  if (sbConn) {
-    const { client: sb, hasServiceRole } = sbConn;
-    const queryResult = await Promise.race([
-      Promise.all([
-        sb.from("worker_control").select("*").eq("id", 1).single(),
-        sb.from("open_positions").select("*").order("opened_at", { ascending: false }),
-        sb.from("trade_history").select("*").order("closed_at", { ascending: false }).limit(250),
-        sb.from("signals").select("*").order("created_at", { ascending: false }).limit(32),
-        sb.from("automation_tasks").select("*").order("created_at", { ascending: false }),
-        sb.from("worker_logs").select("*").order("created_at", { ascending: false }).limit(50),
-        sb.from("mk_mentality_lessons").select("*").order("created_at", { ascending: false }).limit(200),
-      ]).catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 6800)),
-    ]);
-
-    if (queryResult) {
-      const [ctrlRes, posRes, histRes, sigRes, taskRes, logRes, mkRes] = queryResult;
-
-      if (!ctrlRes.error && ctrlRes.data) {
-      const normalizedControl = normalizeWorkerControl(ctrlRes.data as Record<string, unknown>);
-      const normalizedOpenPositions = ((posRes.data || []) as Record<string, unknown>[]).map(
-        normalizeOpenPosition
-      );
-      const normalizedHistory = ((histRes.data || []) as Record<string, unknown>[]).map((row) => {
-        const tr = normalizeClosedTrade(row);
-        return {
-          ...tr,
-          strategy_used: inferStrategyUsed(tr),
-        };
-      });
-      const fallbackVault = getVault();
-      const normalizedSignals =
-        !sigRes.error && sigRes.data
-          ? ((sigRes.data || []) as AISignal[]).map(inferSignalStrategy)
-          : [...fallbackVault.signals];
-
-      // Auto-analyze any newly closed trades in Supabase that don't yet have an Mk Mentality Post-Mortem lesson
-      let mkLessons = ((mkRes.data || []) as Record<string, unknown>[]).map(normalizeMkLesson);
-
-      if (hasServiceRole) {
-        const recordedIds = new Set(mkLessons.map((l) => Number(l.trade_id)));
-        const missingTrades = normalizedHistory.filter((tr) => !recordedIds.has(Number(tr.ticket)));
-
-        if (missingTrades.length > 0 && !mkRes.error) {
-          const newLessons = missingTrades.slice(0, 50).map((tr) => buildLessonFromClosedTrade(tr));
-          const { data: insertedLessons } = await sb
-            .from("mk_mentality_lessons")
-            .upsert(newLessons, { onConflict: "trade_id", ignoreDuplicates: true })
-            .select("*");
-          if (insertedLessons && insertedLessons.length > 0) {
-            mkLessons = [
-              ...(insertedLessons as Record<string, unknown>[]).map(normalizeMkLesson),
-              ...mkLessons,
-            ];
-            // Also index newly closed trades into Phase 1 ai_memory_experiences idempotently
-            const expRows = missingTrades.slice(0, 50).map((tr) => ({
-              trade_ticket: tr.ticket,
-              symbol: tr.symbol,
-              side: tr.side,
-              timeframe: "15m",
-              session_tag: "NY_OVERLAP",
-              strategy_name: tr.strategy_used || "Multi-Timeframe Confluence (H1 + M15)",
-              strategy_version: "v1-8strat-confluence",
-              entry_price: tr.entry_price,
-              close_price: tr.close_price,
-              stop_loss: tr.stop_loss,
-              take_profit: tr.take_profit,
-              volume: tr.volume,
-              pnl_usd: tr.pnl_usd,
-              pnl_pct: tr.pnl_pct,
-              outcome: tr.result,
-              original_reasoning: null,
-              market_conditions: {
-                observation_status: "TRADE_AND_LESSON_ONLY",
-                missing_fields: ["linked_signal_indicators"],
-              },
-              observations: { close_reason: tr.close_reason, source_verified: true },
-              recorded_by: "MEMORY_AI",
-              content_sha256: crypto
-                .createHash("sha256")
-                .update(`${tr.ticket}|${tr.symbol}|${tr.side}|${tr.entry_price}|${tr.close_price}|${tr.pnl_usd}`)
-                .digest("hex"),
-              opened_at: tr.opened_at,
-              closed_at: tr.closed_at,
-            }));
-            await sb
-              .from("ai_memory_experiences")
-              .upsert(expRows, { onConflict: "trade_ticket", ignoreDuplicates: true });
-          }
-        }
-      }
-
-      return {
-        storageMode: "SUPABASE_CONNECTED",
-        control: normalizedControl,
-        openPositions: normalizedOpenPositions,
-        tradeHistory: normalizedHistory,
-        signals: normalizedSignals,
-        tasks:
-          !taskRes.error && taskRes.data
-            ? (taskRes.data as AutomationTask[])
-            : [...fallbackVault.tasks],
-        logs:
-          !logRes.error && logRes.data
-            ? (logRes.data as WorkerLog[])
-            : [...fallbackVault.logs],
-        mkLessons,
-        strategyLeaderboard: computeStrategyLeaderboard(normalizedHistory),
-      };
-      }
-    }
+export async function getDashboardSnapshot(
+  forceRefresh = false
+): Promise<DashboardSnapshot> {
+  if (forceRefresh) {
+    invalidateCachePrefixes(["dashboard_snapshot"]);
   }
 
-  const vault = getVault();
-  vault.control.demo_mode_locked = true;
+  return resilientCachedRead<DashboardSnapshot>(
+    {
+      key: "dashboard_snapshot",
+      lkgKey: "dashboard_snapshot_lkg",
+      ttlMs: 12_000,
+      breakerName: "supabase_dashboard",
+      timeoutMs: 9000,
+      isHealthyResult: (snap) => snap.storageMode === "SUPABASE_CONNECTED",
+      onStaleFallback: (lkg, reason, breaker) => {
+        if (lkg) {
+          return {
+            ...lkg.value,
+            isStale: true,
+            staleReason: reason,
+            lastSyncedAt: lkg.syncedAt,
+            circuitState: breaker.state,
+          };
+        }
+        const vault = getVault();
+        vault.control.demo_mode_locked = true;
+        return {
+          storageMode: "SERVER_ENCRYPTED_MEMORY",
+          control: { ...vault.control },
+          openPositions: [...vault.openPositions],
+          tradeHistory: [...vault.tradeHistory],
+          signals: [...vault.signals],
+          tasks: [...vault.tasks],
+          logs: [...vault.logs],
+          mkLessons: [...vault.mkLessons],
+          strategyLeaderboard: computeStrategyLeaderboard(vault.tradeHistory),
+          isStale: true,
+          staleReason: reason,
+          lastSyncedAt: null,
+          circuitState: breaker.state,
+        };
+      },
+    },
+    async () => {
+      const sbConn = getDashboardReadSupabase();
+      if (sbConn) {
+        const { client: sb, hasServiceRole } = sbConn;
+        const [ctrlRes, posRes, histRes, sigRes, taskRes, logRes, mkRes] =
+          await Promise.all([
+            sb.from("worker_control").select("*").eq("id", 1).single(),
+            sb
+              .from("open_positions")
+              .select("*")
+              .order("opened_at", { ascending: false }),
+            sb
+              .from("trade_history")
+              .select("*")
+              .order("closed_at", { ascending: false })
+              .limit(250),
+            sb
+              .from("signals")
+              .select(
+                "id,symbol,timeframe,direction,confidence_score,entry_price,stop_loss,take_profit,atr_value,rsi_14,ema_20,ema_50,ema_200,status,strategy_used,confluence_count,rationale,created_at"
+              )
+              .order("created_at", { ascending: false })
+              .limit(20),
+            sb
+              .from("automation_tasks")
+              .select("*")
+              .order("created_at", { ascending: false }),
+            sb
+              .from("worker_logs")
+              .select("id,source,level,message,created_at")
+              .order("created_at", { ascending: false })
+              .limit(30),
+            sb
+              .from("mk_mentality_lessons")
+              .select("*")
+              .order("created_at", { ascending: false })
+              .limit(200),
+          ]);
 
-  return {
-    storageMode: "SERVER_ENCRYPTED_MEMORY",
-    control: { ...vault.control },
-    openPositions: [...vault.openPositions],
-    tradeHistory: [...vault.tradeHistory],
-    signals: [...vault.signals],
-    tasks: [...vault.tasks],
-    logs: [...vault.logs],
-    mkLessons: [...vault.mkLessons],
-    strategyLeaderboard: computeStrategyLeaderboard(vault.tradeHistory),
-  };
+        if (ctrlRes.error || !ctrlRes.data) {
+          throw new Error(
+            ctrlRes.error?.message || "worker_control unavailable from Supabase"
+          );
+        }
+
+        const normalizedControl = normalizeWorkerControl(
+          ctrlRes.data as Record<string, unknown>
+        );
+        const normalizedOpenPositions = (
+          (posRes.data || []) as Record<string, unknown>[]
+        ).map(normalizeOpenPosition);
+        const normalizedHistory = (
+          (histRes.data || []) as Record<string, unknown>[]
+        ).map((row) => {
+          const tr = normalizeClosedTrade(row);
+          return {
+            ...tr,
+            strategy_used: inferStrategyUsed(tr),
+          };
+        });
+        const fallbackVault = getVault();
+        const normalizedSignals =
+          !sigRes.error && sigRes.data
+            ? ((sigRes.data || []) as AISignal[]).map(inferSignalStrategy)
+            : [...fallbackVault.signals];
+
+        let mkLessons = (
+          (mkRes.data || []) as Record<string, unknown>[]
+        ).map(normalizeMkLesson);
+
+        // Throttled (max once per 5 min) auto-indexing of any missing closed trades
+        if (hasServiceRole && Date.now() - lastAutoIndexCheckTs > 300_000) {
+          lastAutoIndexCheckTs = Date.now();
+          const recordedIds = new Set(mkLessons.map((l) => Number(l.trade_id)));
+          const missingTrades = normalizedHistory.filter(
+            (tr) => !recordedIds.has(Number(tr.ticket))
+          );
+
+          if (missingTrades.length > 0 && !mkRes.error) {
+            const newLessons = missingTrades
+              .slice(0, 50)
+              .map((tr) => buildLessonFromClosedTrade(tr));
+            const { data: insertedLessons } = await sb
+              .from("mk_mentality_lessons")
+              .upsert(newLessons, { onConflict: "trade_id", ignoreDuplicates: true })
+              .select("*");
+            if (insertedLessons && insertedLessons.length > 0) {
+              mkLessons = [
+                ...(insertedLessons as Record<string, unknown>[]).map(
+                  normalizeMkLesson
+                ),
+                ...mkLessons,
+              ];
+              const expRows = missingTrades.slice(0, 50).map((tr) => ({
+                trade_ticket: tr.ticket,
+                symbol: tr.symbol,
+                side: tr.side,
+                timeframe: "15m",
+                session_tag: "NY_OVERLAP",
+                strategy_name:
+                  tr.strategy_used || "Multi-Timeframe Confluence (H1 + M15)",
+                strategy_version: "v1-8strat-confluence",
+                entry_price: tr.entry_price,
+                close_price: tr.close_price,
+                stop_loss: tr.stop_loss,
+                take_profit: tr.take_profit,
+                volume: tr.volume,
+                pnl_usd: tr.pnl_usd,
+                pnl_pct: tr.pnl_pct,
+                outcome: tr.result,
+                original_reasoning: null,
+                market_conditions: {
+                  observation_status: "TRADE_AND_LESSON_ONLY",
+                  missing_fields: ["linked_signal_indicators"],
+                },
+                observations: {
+                  close_reason: tr.close_reason,
+                  source_verified: true,
+                },
+                recorded_by: "MEMORY_AI",
+                content_sha256: crypto
+                  .createHash("sha256")
+                  .update(
+                    `${tr.ticket}|${tr.symbol}|${tr.side}|${tr.entry_price}|${tr.close_price}|${tr.pnl_usd}`
+                  )
+                  .digest("hex"),
+                opened_at: tr.opened_at,
+                closed_at: tr.closed_at,
+              }));
+              await sb
+                .from("ai_memory_experiences")
+                .upsert(expRows, {
+                  onConflict: "trade_ticket",
+                  ignoreDuplicates: true,
+                });
+            }
+          }
+        }
+
+        const syncedAt = new Date().toISOString();
+        const normalizedLogs =
+          !logRes.error && logRes.data
+            ? ((logRes.data as Array<Record<string, unknown>>).map((row) => ({
+                id: String(row.id ?? ""),
+                source: row.source as WorkerLog["source"],
+                level: row.level as WorkerLog["level"],
+                message: String(row.message ?? ""),
+                metadata:
+                  row.metadata && typeof row.metadata === "object"
+                    ? (row.metadata as Record<string, unknown>)
+                    : {},
+                created_at: String(row.created_at ?? syncedAt),
+              })) as WorkerLog[])
+            : [...fallbackVault.logs];
+
+        return {
+          storageMode: "SUPABASE_CONNECTED",
+          control: normalizedControl,
+          openPositions: normalizedOpenPositions,
+          tradeHistory: normalizedHistory,
+          signals: normalizedSignals,
+          tasks:
+            !taskRes.error && taskRes.data
+              ? (taskRes.data as AutomationTask[])
+              : [...fallbackVault.tasks],
+          logs: normalizedLogs,
+          mkLessons,
+          strategyLeaderboard: computeStrategyLeaderboard(normalizedHistory),
+          isStale: false,
+          staleReason: null,
+          lastSyncedAt: syncedAt,
+          circuitState: "CLOSED",
+        };
+      }
+
+      const vault = getVault();
+      vault.control.demo_mode_locked = true;
+      return {
+        storageMode: "SERVER_ENCRYPTED_MEMORY",
+        control: { ...vault.control },
+        openPositions: [...vault.openPositions],
+        tradeHistory: [...vault.tradeHistory],
+        signals: [...vault.signals],
+        tasks: [...vault.tasks],
+        logs: [...vault.logs],
+        mkLessons: [...vault.mkLessons],
+        strategyLeaderboard: computeStrategyLeaderboard(vault.tradeHistory),
+        isStale: false,
+        staleReason: null,
+        lastSyncedAt: null,
+        circuitState: "CLOSED",
+      };
+    }
+  );
 }
 
 export async function appendWorkerLog(
@@ -405,12 +521,16 @@ export async function appendWorkerLog(
 
   const sb = getServerSupabase();
   if (sb) {
-    await sb.from("worker_logs").insert({
-      source: entry.source,
-      level: entry.level,
-      message: entry.message,
-      metadata: entry.metadata,
-    });
+    try {
+      await sb.from("worker_logs").insert({
+        source: entry.source,
+        level: entry.level,
+        message: entry.message,
+        metadata: entry.metadata,
+      });
+    } catch {
+      // Never fail owner requests if worker_logs insert experiences transient timeout
+    }
     return;
   }
 
@@ -450,6 +570,8 @@ export async function saveGeneratedSignals(newSignals: Omit<AISignal, "id" | "cr
       .from("worker_control")
       .update({ ai_last_scan_at: nowIso, updated_at: nowIso })
       .eq("id", 1);
+
+    invalidateCachePrefixes(["dashboard_snapshot", "market_research", "brain_ask"]);
 
     return ((insertedRows || []) as AISignal[]).map((row, idx) => ({
       ...row,
@@ -498,7 +620,10 @@ export async function setWorkerRunningState(running: boolean): Promise<WorkerCon
           .single(),
         new Promise<{ data: null }>((resolve) => setTimeout(() => resolve({ data: null }), 5000)),
       ]);
-      if (data) return normalizeWorkerControl(data as Record<string, unknown>);
+      if (data) {
+        invalidateCachePrefixes(["dashboard_snapshot"]);
+        return normalizeWorkerControl(data as Record<string, unknown>);
+      }
     } catch {
       // Fall through to safe in-memory control fallback; never crash or auto-pause on timeout
     }
@@ -508,6 +633,7 @@ export async function setWorkerRunningState(running: boolean): Promise<WorkerCon
   vault.control.ai_worker_running = running;
   vault.control.demo_mode_locked = true;
   vault.control.updated_at = nowIso;
+  invalidateCachePrefixes(["dashboard_snapshot"]);
   return { ...vault.control };
 }
 
@@ -699,6 +825,7 @@ export async function toggleMkMentalityRule(
       .eq("id", id)
       .select("*")
       .single();
+    invalidateCachePrefixes(["dashboard_snapshot", "memory_", "master_brain"]);
     return (data as MkMentalityLesson) || null;
   }
 
@@ -737,6 +864,7 @@ export async function createCustomMkMentalityRule(input: {
       .insert(row)
       .select("*")
       .single();
+    invalidateCachePrefixes(["dashboard_snapshot", "memory_", "master_brain"]);
     if (data) return data as MkMentalityLesson;
   }
 
