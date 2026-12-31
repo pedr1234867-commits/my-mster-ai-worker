@@ -80,11 +80,11 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
   {
     id: "AI_COUNCIL",
     name: "AI Council",
-    phaseTarget: "Upcoming Module",
-    status: "UPCOMING_MODULE",
+    phaseTarget: "Phase 9 (Active)",
+    status: "ACTIVE_READ_ONLY",
     purpose:
-      "Future multi-agent deliberation & consensus weighting board coordinating all cognitive modules.",
-    integrationContract: "Aggregates module slot reports into Master Coordinator [Interface Ready]",
+      "Multi-agent read-only deliberation board integrating Phases 2–8 with independent module stances, counterevidence challenges, evidence-weighted consensus, disagreement reporting, and INSUFFICIENT EVIDENCE gating.",
+    integrationContract: "GET /api/brain/council -> runAiCouncilDeliberation()",
     accentColor: "gold",
   },
 ];

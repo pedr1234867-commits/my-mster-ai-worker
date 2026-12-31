@@ -58,11 +58,11 @@ async function main() {
   });
   const modulesMod = loadTsModule("src/lib/masterBrainModules.ts");
 
-  // 1. Verify Phase 8 active & Phase 9 AI Council strictly UPCOMING_MODULE
+  // 1. Verify Phase 8 active & Phase 10 Meta-Learning AI NOT started
   const learningSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => s.id === "LEARNING_AI");
-  const councilSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => s.id === "AI_COUNCIL");
+  const metaSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => s.id === "META_LEARNING_AI");
   assert.strictEqual(learningSlot.status, "ACTIVE_READ_ONLY");
-  assert.strictEqual(councilSlot.status, "UPCOMING_MODULE", "Phase 9 AI Council must NOT be started");
+  assert.strictEqual(metaSlot, undefined, "Phase 10 Meta-Learning AI must NOT be started");
 
   // 2. Offline Synthetic Only test (zero Supabase calls)
   const offlineReport = await learningMod.runLearningAiResearch({
@@ -392,7 +392,7 @@ async function main() {
       {
         ok: true,
         phase8Status: learningSlot.status,
-        phase9AiCouncilStatus: councilSlot.status,
+        phase10MetaLearningStarted: Boolean(metaSlot),
         supabaseCallsInOfflineTests: supabaseCallsCount,
         offlineUnseenSyntheticPassed: `${offlineReport.unseenSyntheticTests.filter((t) => t.passed).length}/${offlineReport.unseenSyntheticTests.length}`,
         integratedFindings: {

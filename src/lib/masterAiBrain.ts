@@ -9,6 +9,7 @@ import { runCriticAiAudit } from "@/lib/criticAi";
 import { runStrategyResearchAi } from "@/lib/strategyResearchAi";
 import { runSimulationAi } from "@/lib/simulationAi";
 import { runLearningAiResearch } from "@/lib/learningAi";
+import { runAiCouncilDeliberation } from "@/lib/aiCouncil";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   invalidateCachePrefixes,
@@ -16,6 +17,7 @@ import {
   runIsolatedModule,
 } from "@/lib/resilienceEngine";
 import type {
+  AiCouncilReport,
   CriticAiReport,
   LearningAiReport,
   MarketResearchReport,
@@ -599,6 +601,74 @@ export async function getMasterBrainOverview(
       }
       const learningReport = learnRes.value;
 
+      const fallbackCouncilReport: AiCouncilReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_MULTI_AGENT_COUNCIL",
+        researchMode: "LIVE_AND_SYNTHETIC",
+        demoModeLocked: true,
+        databaseConnected: health.databaseConnected,
+        autoActivationBlocked: true,
+        query: { symbol: symbolFilter, researchMode: "LIVE_AND_SYNTHETIC", syntheticSeed: 9090, limit: 200 },
+        consensus: {
+          verdict: "INSUFFICIENT_EVIDENCE",
+          insufficientEvidenceTriggered: true,
+          insufficientEvidenceReasons: ["AI Council temporarily isolated."],
+          evidenceWeightedScore: 0,
+          consensusUncertaintyScore: 100,
+          disagreementScorePct: 0,
+          activeModulesCount: 0,
+          unavailableModulesCount: 7,
+          blindAgreementRiskDetected: false,
+          antiConfirmationBiasChecks: [],
+          summary: "AI Council temporarily isolated.",
+        },
+        memberAssessments: [],
+        challenges: [],
+        disagreements: [],
+        unseenSyntheticTests: [],
+        researchReport: {
+          reportId: "council_isolated_fallback",
+          title: "AI Council (Isolated Fallback)",
+          generatedAt: new Date().toISOString(),
+          autoActivationBlocked: true,
+          nonActionableGuardrailPassed: true,
+          forbiddenTermsChecked: [],
+          executiveSummary: "AI Council temporarily isolated.",
+          sections: [],
+        },
+        epistemicBreakdown: {
+          verifiedFactsCount: 0,
+          interpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback.",
+        },
+      };
+
+      const councilRes = await runIsolatedModule(
+        "AI_COUNCIL",
+        8_000,
+        () =>
+          runAiCouncilDeliberation(
+            { symbol: symbolFilter, limit: 200 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport: memRes.ok ? memoryAiReport : null,
+              marketReport: mktRes.ok ? marketResearchReport : null,
+              criticReport: criticRes.ok ? criticReport : null,
+              strategyReport: stratRes.ok ? strategyResearchReport : null,
+              simulationReport: simRes.ok ? simulationReport : null,
+              learningReport: learnRes.ok ? learningReport : null,
+            }
+          ),
+        fallbackCouncilReport
+      );
+      if (!councilRes.ok && councilRes.error) {
+        degradedModules.push({ module: "AI_COUNCIL", error: councilRes.error });
+      }
+      const councilReport = councilRes.value;
+
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
     string,
@@ -790,6 +860,21 @@ export async function getMasterBrainOverview(
       retrievalLatencyMs: learningReport.retrievalLatencyMs,
     },
     learningReport,
+    councilSummary: {
+      status: "ACTIVE_READ_ONLY",
+      verdict: councilReport.consensus.verdict,
+      activeMembersCount: councilReport.consensus.activeModulesCount,
+      totalMembersCount: 7,
+      evidenceWeightedScore: councilReport.consensus.evidenceWeightedScore,
+      consensusUncertaintyScore: councilReport.consensus.consensusUncertaintyScore,
+      disagreementScorePct: councilReport.consensus.disagreementScorePct,
+      challengesCount: councilReport.challenges.length,
+      unseenTestsPassed: councilReport.unseenSyntheticTests.filter((t) => t.passed).length,
+      unseenTestsTotal: councilReport.unseenSyntheticTests.length,
+      nonActionableGuardrailPassed: councilReport.researchReport.nonActionableGuardrailPassed,
+      retrievalLatencyMs: councilReport.retrievalLatencyMs,
+    },
+    councilReport,
   };
     }
   );

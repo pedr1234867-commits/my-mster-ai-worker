@@ -787,6 +787,21 @@ export interface MasterBrainOverview {
     retrievalLatencyMs: number;
   };
   learningReport?: LearningAiReport;
+  councilSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    verdict: CouncilVerdict;
+    activeMembersCount: number;
+    totalMembersCount: number;
+    evidenceWeightedScore: number;
+    consensusUncertaintyScore: number;
+    disagreementScorePct: number;
+    challengesCount: number;
+    unseenTestsPassed: number;
+    unseenTestsTotal: number;
+    nonActionableGuardrailPassed: boolean;
+    retrievalLatencyMs: number;
+  };
+  councilReport?: AiCouncilReport;
 }
 
 // ============================================================================
@@ -1902,6 +1917,136 @@ export interface LearningAiReport {
   unseenSyntheticTests: LearningSyntheticGeneralizationTest[];
   integratedModules: LearningIntegratedModules;
   readOnlyReport: LearningReadOnlyReport;
+  epistemicBreakdown: {
+    verifiedFactsCount: number;
+    interpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+}
+
+// ============================================================================
+// PHASE 9 — ADVANCED AI COUNCIL (Multi-Agent Read-Only Deliberation Board)
+// ============================================================================
+
+export type CouncilModuleId =
+  | "MASTER_AI_BRAIN"
+  | "MEMORY_AI"
+  | "MARKET_RESEARCH_AI"
+  | "CRITIC_AI"
+  | "STRATEGY_RESEARCH_AI"
+  | "SIMULATION_AI"
+  | "LEARNING_AI";
+
+export type CouncilMemberStance =
+  | "RELIABLE_EVIDENCE"
+  | "CAUTIOUS_MIXED"
+  | "CHALLENGE_WEAK_EVIDENCE"
+  | "INSUFFICIENT_EVIDENCE"
+  | "MODULE_UNAVAILABLE";
+
+export type CouncilVerdict =
+  | "EVIDENCE_SUPPORTED_RESEARCH"
+  | "PARTIAL_CONSENSUS_WITH_CAVEATS"
+  | "INSUFFICIENT_EVIDENCE";
+
+export interface CouncilMemberAssessment {
+  moduleId: CouncilModuleId;
+  moduleName: string;
+  phaseLabel: string;
+  available: boolean;
+  stance: CouncilMemberStance;
+  evidenceWeight: number; // 0-1 normalized weight derived strictly from verifiable evidence
+  rawEvidenceScore: number; // 0-100
+  uncertaintyScore: number; // 0-100
+  confidenceCapApplied: boolean;
+  verifiedFactsCited: string[];
+  challengesRaised: string[];
+  independentConclusion: string;
+}
+
+export interface CouncilChallengeRecord {
+  challengeId: string;
+  challengerModule: CouncilModuleId;
+  targetScope: string;
+  claimChallenged: string;
+  counterevidence: string;
+  severity: "CRITICAL" | "WARN" | "INFO";
+  epistemicTag: LearningEpistemicCategory;
+}
+
+export interface CouncilDisagreementItem {
+  disagreementId: string;
+  topic: string;
+  sideA: string;
+  sideB: string;
+  severity: "HIGH" | "MODERATE" | "LOW";
+  unresolvedReason: string;
+}
+
+export interface CouncilSyntheticVerificationTest {
+  scenarioId: string;
+  scenarioLabel: string;
+  seed: number;
+  expectedVerdictOrBehavior: string;
+  observedVerdict: CouncilVerdict;
+  disagreementScorePct: number;
+  evidenceWeightedScore: number;
+  activeModulesCount: number;
+  passed: boolean;
+  summary: string;
+}
+
+export interface CouncilResearchReport {
+  reportId: string;
+  title: string;
+  generatedAt: string;
+  autoActivationBlocked: true;
+  nonActionableGuardrailPassed: boolean;
+  forbiddenTermsChecked: string[];
+  executiveSummary: string;
+  sections: Array<{
+    sectionTitle: string;
+    epistemicTag: LearningEpistemicCategory;
+    body: string;
+    contributingModules: CouncilModuleId[];
+  }>;
+}
+
+export interface AiCouncilQuery {
+  symbol?: string;
+  researchMode?: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  syntheticSeed?: number;
+  limit?: number;
+}
+
+export interface AiCouncilReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_MULTI_AGENT_COUNCIL";
+  researchMode: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  demoModeLocked: true;
+  databaseConnected: boolean;
+  autoActivationBlocked: true;
+  query: AiCouncilQuery;
+  consensus: {
+    verdict: CouncilVerdict;
+    insufficientEvidenceTriggered: boolean;
+    insufficientEvidenceReasons: string[];
+    evidenceWeightedScore: number; // 0-100
+    consensusUncertaintyScore: number; // 0-100
+    disagreementScorePct: number; // 0-100
+    activeModulesCount: number;
+    unavailableModulesCount: number;
+    blindAgreementRiskDetected: boolean;
+    antiConfirmationBiasChecks: string[];
+    summary: string;
+  };
+  memberAssessments: CouncilMemberAssessment[];
+  challenges: CouncilChallengeRecord[];
+  disagreements: CouncilDisagreementItem[];
+  unseenSyntheticTests: CouncilSyntheticVerificationTest[];
+  researchReport: CouncilResearchReport;
   epistemicBreakdown: {
     verifiedFactsCount: number;
     interpretationsCount: number;
