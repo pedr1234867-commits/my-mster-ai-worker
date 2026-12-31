@@ -30,6 +30,7 @@ import AiCouncilPanel from "@/components/AiCouncilPanel";
 import MetaLearningAiPanel from "@/components/MetaLearningAiPanel";
 import IndependentValidationPanel from "@/components/IndependentValidationPanel";
 import PermanentKnowledgeBankPanel from "@/components/PermanentKnowledgeBankPanel";
+import AiTestingLabPanel from "@/components/AiTestingLabPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -482,6 +483,55 @@ const NEURAL_PATHS: Array<{
     dur: "4.5s",
     delay: "0.85s",
   },
+  // Phase 13: AI Testing Laboratory (-14, 165) neural conduits
+  {
+    id: "p54",
+    d: "M -14 165 L 200 165",
+    stroke: "#22d3ee",
+    particleColor: "#34d399",
+    dur: "2.8s",
+    delay: "0.1s",
+  },
+  {
+    id: "p55",
+    d: "M -14 165 Q 10 115 48 92",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "2.6s",
+    delay: "0.4s",
+  },
+  {
+    id: "p56",
+    d: "M -14 165 Q 10 212 52 232",
+    stroke: "#22d3ee",
+    particleColor: "#fbbf24",
+    dur: "2.7s",
+    delay: "0.6s",
+  },
+  {
+    id: "p57",
+    d: "M -14 165 C 8 62, 105 32, 200 42",
+    stroke: "#fbbf24",
+    particleColor: "#34d399",
+    dur: "3.9s",
+    delay: "0.25s",
+  },
+  {
+    id: "p58",
+    d: "M -14 165 C 12 285, 95 348, 200 356",
+    stroke: "#34d399",
+    particleColor: "#22d3ee",
+    dur: "3.5s",
+    delay: "0.5s",
+  },
+  {
+    id: "p59",
+    d: "M -14 165 Q 200 330 416 165",
+    stroke: "#22d3ee",
+    particleColor: "#fbbf24",
+    dur: "4.4s",
+    delay: "0.8s",
+  },
 ];
 
 type ModuleSlotId =
@@ -495,7 +545,8 @@ type ModuleSlotId =
   | "AI_COUNCIL"
   | "META_LEARNING_AI"
   | "INDEPENDENT_VALIDATION_AI"
-  | "PERMANENT_KNOWLEDGE_BANK";
+  | "PERMANENT_KNOWLEDGE_BANK"
+  | "AI_TESTING_LAB";
 
 interface CorticalNodeDef {
   cx: number;
@@ -544,6 +595,16 @@ const CORTICAL_NODES: CorticalNodeDef[] = [
     slotId: "PERMANENT_KNOWLEDGE_BANK",
     labelPlacement: "bottom",
   },
+  {
+    cx: -14,
+    cy: 165,
+    r: 7.2,
+    defaultColor: "#22d3ee",
+    label: "AI Testing",
+    subLabel: "Laboratory",
+    slotId: "AI_TESTING_LAB",
+    labelPlacement: "split-right",
+  },
 ];
 
 const PHASE_BY_SLOT: Record<ModuleSlotId, string> = {
@@ -558,6 +619,7 @@ const PHASE_BY_SLOT: Record<ModuleSlotId, string> = {
   META_LEARNING_AI: "PHASE 10",
   INDEPENDENT_VALIDATION_AI: "PHASE 11",
   PERMANENT_KNOWLEDGE_BANK: "PHASE 12",
+  AI_TESTING_LAB: "PHASE 13",
 };
 
 interface ResolvedModuleVerification {
@@ -639,6 +701,44 @@ function resolveModuleVerificationStatus(
     return {
       svgStatus: `DISK LKG (${kb.verifiedCount}/${kb.totalEntries})`,
       cardBadge: `DISK FALLBACK ${kb.verifiedCount}/${kb.totalEntries}`,
+      color: "#fbbf24",
+      badgeClass: "bg-amber-400/20 text-amber-300 border border-amber-400/45",
+      tone: "amber",
+    };
+  }
+
+  if (slotId === "AI_TESTING_LAB") {
+    const lab = overview?.testingLabSummary;
+    if (!lab) {
+      return {
+        svgStatus: overview?.databaseConnected ? "STANDBY" : "OFFLINE LAB",
+        cardBadge: `${overview?.databaseConnected ? "STANDBY" : "OFFLINE"} · PHASE 13`,
+        color: "#22d3ee",
+        badgeClass: "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40",
+        tone: "cyan",
+      };
+    }
+    if (lab.systemAuditStatus === "PASS") {
+      return {
+        svgStatus: `PASS (${lab.overallLabScorePct}%)`,
+        cardBadge: `PASS ${lab.overallLabScorePct}% · ${lab.modulesPassedCount}/${lab.modulesTestedCount} MOD · ${lab.offlineSuitesPassedCount}/${lab.offlineSuitesTotalCount} OFF`,
+        color: "#34d399",
+        badgeClass: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/45",
+        tone: "emerald",
+      };
+    }
+    if (lab.systemAuditStatus === "FAIL") {
+      return {
+        svgStatus: `FAIL (${lab.overallLabScorePct}%)`,
+        cardBadge: `FAIL ${lab.overallLabScorePct}% · ${lab.modulesFailedCount} FAILED`,
+        color: "#fb7185",
+        badgeClass: "bg-rose-500/20 text-rose-300 border border-rose-500/45",
+        tone: "rose",
+      };
+    }
+    return {
+      svgStatus: `${lab.systemAuditStatus} (${lab.overallLabScorePct}%)`,
+      cardBadge: `${lab.systemAuditStatus} ${lab.overallLabScorePct}% · PHASE 13`,
       color: "#fbbf24",
       badgeClass: "bg-amber-400/20 text-amber-300 border border-amber-400/45",
       tone: "amber",
@@ -944,12 +1044,21 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
               loading,
               errorText
             );
+            const labStatus = resolveModuleVerificationStatus(
+              "AI_TESTING_LAB",
+              overview,
+              loading,
+              errorText
+            );
             return (
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
                   Neural Architecture Topology
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${labStatus.badgeClass}`}>
+                    Testing Lab: {labStatus.svgStatus}
+                  </span>
                   <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${valStatus.badgeClass}`}>
                     Validation: {valStatus.svgStatus}
                   </span>
@@ -963,10 +1072,10 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
           <div className="relative flex items-center justify-center py-1">
             <svg
-              viewBox="-24 0 530 402"
-              className="w-full max-w-[530px] h-auto select-none"
+              viewBox="-76 0 582 402"
+              className="w-full max-w-[560px] h-auto select-none"
               role="img"
-              aria-label="Animated digital neural brain network with Independent Validation AI and Permanent Knowledge Bank nodes"
+              aria-label="Animated digital neural brain network with AI Testing Laboratory, Independent Validation AI, and Permanent Knowledge Bank nodes"
             >
               <defs>
                 <radialGradient id="brainCoreGlow" cx="50%" cy="50%" r="50%">
@@ -1738,6 +1847,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
       <PermanentKnowledgeBankPanel
         selectedSymbol={selectedSymbol}
         initialReport={overview?.knowledgeBankReport ?? null}
+      />
+
+      {/* PHASE 13: ADVANCED AI INTELLIGENCE TESTING LABORATORY PANEL */}
+      <AiTestingLabPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.testingLabReport ?? null}
       />
     </section>
   );

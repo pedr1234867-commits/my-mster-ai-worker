@@ -62,16 +62,16 @@ async function main() {
     "@/lib/store": storeStub,
   });
 
-  // 1. Verify Phase 12 active & Phase 13 NOT started
+  // 1. Verify Phase 12 active & Phase 13 registered
   const kbSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find(
     (s) => s.id === "PERMANENT_KNOWLEDGE_BANK"
   );
   const phase13Slot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) =>
     /phase\s*13/i.test(s.phaseTarget)
   );
-  assert.strictEqual(modulesMod.MASTER_BRAIN_MODULE_SLOTS.length, 11);
+  assert.strictEqual(modulesMod.MASTER_BRAIN_MODULE_SLOTS.length, 12);
   assert.strictEqual(kbSlot.status, "ACTIVE_READ_ONLY");
-  assert.strictEqual(phase13Slot, undefined, "Phase 13 must NOT be started");
+  assert.ok(phase13Slot && phase13Slot.id === "AI_TESTING_LAB", "Phase 13 AI_TESTING_LAB slot registered");
 
   // 2. Prepare integrated synthetic data across Memory AI, Learning AI, Meta-Learning AI, AI Council & Independent Validation AI
   const nowIso = new Date().toISOString();
@@ -716,7 +716,7 @@ async function main() {
         ok: true,
         phase12Status: kbSlot.status,
         totalSlotsCount: modulesMod.MASTER_BRAIN_MODULE_SLOTS.length,
-        phase13Started: false,
+        phase13Started: true,
         supabaseCallsInOfflineTests: supabaseCallsCount,
         tiersVerified: {
           totalEntries: firstRun.counts.totalEntries,

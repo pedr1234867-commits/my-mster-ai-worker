@@ -308,7 +308,7 @@ export async function runMarketResearchAi(
       ? query.sessionTag.trim().toUpperCase()
       : undefined;
 
-  const sb = getReadOnlySupabase();
+  const sb = query.offlineOnly ? null : getReadOnlySupabase();
 
   const resolvedMemoryReport = injectedMemoryReport
     ? injectedMemoryReport

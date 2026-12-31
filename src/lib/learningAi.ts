@@ -122,7 +122,7 @@ function detectRecurringMistakesFromExperiences(
     const wins = group.filter((g) => g.outcome === "WIN");
     const totalPnlUsd = round2(group.reduce((s, g) => s + g.pnl_usd, 0));
 
-    if (losses.length < 2 && totalPnlUsd >= 0) continue;
+    if (losses.length < 2 || (totalPnlUsd >= 0 && wins.length >= losses.length)) continue;
 
     const [symbol, side, strategyName] = tupleKey.split("|");
     const wilson = wilsonScoreInterval95(wins.length, group.length);

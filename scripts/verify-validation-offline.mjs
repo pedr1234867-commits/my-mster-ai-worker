@@ -58,16 +58,16 @@ async function main() {
   });
   const modulesMod = loadTsModule("src/lib/masterBrainModules.ts");
 
-  // 1. Verify Phase 11 active & Phase 13 NOT started
+  // 1. Verify Phase 11 active & Phase 13 registered
   const valSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find(
     (s) => s.id === "INDEPENDENT_VALIDATION_AI"
   );
   const phase13Slot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) =>
     /phase\s*13/i.test(s.phaseTarget)
   );
-  assert.strictEqual(modulesMod.MASTER_BRAIN_MODULE_SLOTS.length, 11);
+  assert.strictEqual(modulesMod.MASTER_BRAIN_MODULE_SLOTS.length, 12);
   assert.strictEqual(valSlot.status, "ACTIVE_READ_ONLY");
-  assert.strictEqual(phase13Slot, undefined, "Phase 13 must NOT be started");
+  assert.ok(phase13Slot && phase13Slot.id === "AI_TESTING_LAB", "Phase 13 AI_TESTING_LAB slot registered");
 
   // 2. Run Offline Synthetic Only blind validation (0 Supabase calls)
   const offlineVal = await valMod.runIndependentValidationAi({
@@ -322,7 +322,7 @@ async function main() {
         ok: true,
         phase11Status: valSlot.status,
         totalSlotsCount: modulesMod.MASTER_BRAIN_MODULE_SLOTS.length,
-        phase13Started: false,
+        phase13Started: true,
         supabaseCallsInOfflineTests: supabaseCallsCount,
         offlineBlindSuite: offlineVal.blindValidationTests.map((t) => ({
           id: t.testId,

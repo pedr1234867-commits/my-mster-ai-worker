@@ -120,4 +120,15 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
       "GET/POST /api/brain/knowledge-bank -> runPermanentKnowledgeBank()",
     accentColor: "gold",
   },
+  {
+    id: "AI_TESTING_LAB",
+    name: "AI Intelligence Testing Lab",
+    phaseTarget: "Phase 13 (Active)",
+    status: "ACTIVE_READ_ONLY",
+    purpose:
+      "Interactive read-only Intelligence Testing Laboratory executing manual custom research tests, independent module checks (Phases 2–12), 7 offline stress/hallucination/replay suites, genuine assertion-computed performance scoring, and full Phase 1–13 system auditing.",
+    integrationContract:
+      "GET/POST /api/brain/testing-lab -> runAiIntelligenceTestingLab()",
+    accentColor: "cyan",
+  },
 ];

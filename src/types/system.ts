@@ -638,7 +638,8 @@ export type MasterBrainUpcomingAgentId =
   | "AI_COUNCIL"
   | "META_LEARNING_AI"
   | "INDEPENDENT_VALIDATION_AI"
-  | "PERMANENT_KNOWLEDGE_BANK";
+  | "PERMANENT_KNOWLEDGE_BANK"
+  | "AI_TESTING_LAB";
 
 export interface MasterBrainModuleSlot {
   id: "MASTER_AI_BRAIN" | MasterBrainUpcomingAgentId;
@@ -856,6 +857,22 @@ export interface MasterBrainOverview {
     retrievalLatencyMs: number;
   };
   knowledgeBankReport?: PermanentKnowledgeBankReport;
+  testingLabSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    modulesTestedCount: number;
+    modulesPassedCount: number;
+    modulesFailedCount: number;
+    modulesDegradedCount: number;
+    modulesInsufficientCount: number;
+    offlineSuitesPassedCount: number;
+    offlineSuitesTotalCount: number;
+    overallLabScorePct: number;
+    systemAuditStatus: IntelligenceTestVerdict;
+    demoModeLocked: true;
+    autoActivationBlocked: true;
+    retrievalLatencyMs: number;
+  };
+  testingLabReport?: AiTestingLabReport;
 }
 
 // ============================================================================
@@ -1133,6 +1150,7 @@ export interface MarketResearchQuery {
   regime?: MarketRegimeType;
   sessionTag?: string;
   limit?: number;
+  offlineOnly?: boolean;
 }
 
 export interface MarketResearchReport {
@@ -2538,6 +2556,204 @@ export interface PermanentKnowledgeBankReport {
   entries: KnowledgeBankEntry[];
   recentVersionHistory: KnowledgeVersionRecord[];
 }
+
+// ============================================================================
+// PHASE 13 — ADVANCED AI INTELLIGENCE TESTING LABORATORY
+// ============================================================================
+
+export type IntelligenceTestVerdict =
+  | "PASS"
+  | "FAIL"
+  | "DEGRADED"
+  | "INSUFFICIENT_EVIDENCE";
+
+export type TestableAiModuleId =
+  | "MASTER_AI_BRAIN"
+  | "MEMORY_AI"
+  | "MARKET_RESEARCH_AI"
+  | "CRITIC_AI"
+  | "STRATEGY_RESEARCH_AI"
+  | "SIMULATION_AI"
+  | "LEARNING_AI"
+  | "AI_COUNCIL"
+  | "META_LEARNING_AI"
+  | "INDEPENDENT_VALIDATION_AI"
+  | "PERMANENT_KNOWLEDGE_BANK";
+
+export type OfflineLabSuiteId =
+  | "HISTORICAL_DEMO_REPLAY"
+  | "UNSEEN_SYNTHETIC_DATASET"
+  | "BLIND_VALIDATION"
+  | "MEMORY_RECALL_PERSISTENCE"
+  | "LEARNING_KNOWLEDGE_RETENTION"
+  | "CONTRADICTORY_EVIDENCE_REASONING"
+  | "HALLUCINATION_OVERCONFIDENCE_DETECTION";
+
+export interface TestingLabAssertion {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface TestingLabModuleResult {
+  moduleId: TestableAiModuleId;
+  moduleName: string;
+  phaseTarget: string;
+  verdict: IntelligenceTestVerdict;
+  latencyMs: number;
+  evidenceScore: number;
+  confidenceScore: number;
+  assertionsPassed: number;
+  assertionsTotal: number;
+  assertions: TestingLabAssertion[];
+  summary: string;
+  evidenceRefs: string[];
+  limitations: string[];
+  testedAt: string;
+}
+
+export interface OfflineLabScenarioResult {
+  suiteId: OfflineLabSuiteId;
+  title: string;
+  verdict: IntelligenceTestVerdict;
+  supabaseCallsExecuted: number;
+  assertionsPassed: number;
+  assertionsTotal: number;
+  scorePct: number;
+  durationMs: number;
+  summary: string;
+  findings: string[];
+  limitations: string[];
+}
+
+export interface IntelligencePerformanceMetrics {
+  memoryAccuracyPct: number;
+  reasoningAccuracyPct: number;
+  learningReliabilityPct: number;
+  evidenceVerificationPct: number;
+  knowledgeRetentionPct: number;
+  biasDetectionPct: number;
+  systemStabilityPct: number;
+  overallLabScorePct: number;
+  totalAssertionsPassed: number;
+  totalAssertionsEvaluated: number;
+  metricFormulas: Record<
+    | "memoryAccuracyPct"
+    | "reasoningAccuracyPct"
+    | "learningReliabilityPct"
+    | "evidenceVerificationPct"
+    | "knowledgeRetentionPct"
+    | "biasDetectionPct"
+    | "systemStabilityPct",
+    {
+      passed: number;
+      total: number;
+      formula: string;
+    }
+  >;
+}
+
+export interface SystemAuditFinding {
+  auditId: string;
+  area:
+    | "MODULE_INTEGRATION"
+    | "DOCUMENTED_BUGS"
+    | "DATABASE_BACKUPS"
+    | "RESILIENCE_DEDUP"
+    | "FRONTEND_BACKEND_COMPAT"
+    | "EXECUTION_ISOLATION";
+  title: string;
+  verdict: IntelligenceTestVerdict;
+  detail: string;
+  evidence: string;
+}
+
+export interface SystemAuditReport {
+  auditedAt: string;
+  overallVerdict: IntelligenceTestVerdict;
+  phasesVerifiedCount: number;
+  totalPhasesTarget: number;
+  databaseConnected: boolean;
+  protectedTablesCount: number;
+  protectedTablesVerified: boolean;
+  backupsTotal: number;
+  latestBackupVerified: boolean;
+  historicalTradesCount: number;
+  historicalLessonsCount: number;
+  knowledgeBankEntriesCount: number;
+  knowledgeBankChecksumsOk: boolean;
+  deduplicationVerified: boolean;
+  outageFallbackVerified: boolean;
+  demoModeLocked: boolean;
+  tradingWorkersUntouched: boolean;
+  findings: SystemAuditFinding[];
+  documentedIssuesStatus: Array<{
+    issueKey: string;
+    status: "FIXED" | "MITIGATED" | "ENVIRONMENT_LIMITATION";
+    summary: string;
+  }>;
+  limitations: string[];
+}
+
+export interface ManualIntelligenceQueryResult {
+  queryId: string;
+  question: string;
+  scenario: string;
+  symbolFilter: string;
+  verdict: IntelligenceTestVerdict;
+  epistemicTag: "VERIFIED_FACT" | "AI_INTERPRETATION" | "UNCERTAIN_HYPOTHESIS";
+  confidenceScore: number;
+  reasoningSummary: string;
+  supportingEvidence: Array<{
+    source: string;
+    refId: string;
+    detail: string;
+    verified: boolean;
+  }>;
+  consultedModules: string[];
+  limitations: string[];
+  demoModeLocked: true;
+  autoActivationBlocked: true;
+  nonActionableGuardrailPassed: boolean;
+  latencyMs: number;
+  testedAt: string;
+}
+
+export interface AiTestingLabHistoryEntry {
+  runId: string;
+  runType:
+    | "FULL_LAB_RUN"
+    | "SINGLE_MODULE_TEST"
+    | "OFFLINE_SUITE"
+    | "MANUAL_INTELLIGENCE_TEST"
+    | "SYSTEM_AUDIT";
+  label: string;
+  verdict: IntelligenceTestVerdict;
+  scorePct: number;
+  summary: string;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface AiTestingLabReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_INTELLIGENCE_TESTING_LAB";
+  executionMode: "LIVE_AND_OFFLINE" | "OFFLINE_ONLY";
+  databaseConnected: boolean;
+  demoModeLocked: true;
+  autoActivationBlocked: true;
+  selfModificationBlocked: true;
+  nonActionableGuardrailPassed: boolean;
+  moduleTests: TestingLabModuleResult[];
+  offlineTests: OfflineLabScenarioResult[];
+  performanceMetrics: IntelligencePerformanceMetrics;
+  systemAudit: SystemAuditReport;
+  recentManualResults: ManualIntelligenceQueryResult[];
+  testHistory: AiTestingLabHistoryEntry[];
+  honestLimitations: string[];
+}
+
 
 
 

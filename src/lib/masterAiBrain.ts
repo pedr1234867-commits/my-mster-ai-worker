@@ -13,6 +13,7 @@ import { runAiCouncilDeliberation } from "@/lib/aiCouncil";
 import { runMetaLearningAiAudit } from "@/lib/metaLearningAi";
 import { runIndependentValidationAi } from "@/lib/independentValidationAi";
 import { runPermanentKnowledgeBank } from "@/lib/permanentKnowledgeBank";
+import { runAiIntelligenceTestingLab } from "@/lib/aiTestingLab";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   invalidateCachePrefixes,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/resilienceEngine";
 import type {
   AiCouncilReport,
+  AiTestingLabReport,
   CriticAiReport,
   IndependentValidationAiReport,
   LearningAiReport,
@@ -912,6 +914,97 @@ export async function getMasterBrainOverview(
       }
       const knowledgeBankReport = kbRes.value;
 
+      const fallbackTestingLabReport: AiTestingLabReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_INTELLIGENCE_TESTING_LAB",
+        executionMode: "LIVE_AND_OFFLINE",
+        databaseConnected: health.databaseConnected,
+        demoModeLocked: true,
+        autoActivationBlocked: true,
+        selfModificationBlocked: true,
+        nonActionableGuardrailPassed: true,
+        moduleTests: [],
+        offlineTests: [],
+        performanceMetrics: {
+          memoryAccuracyPct: 0,
+          reasoningAccuracyPct: 0,
+          learningReliabilityPct: 0,
+          evidenceVerificationPct: 0,
+          knowledgeRetentionPct: 0,
+          biasDetectionPct: 0,
+          systemStabilityPct: 0,
+          overallLabScorePct: 0,
+          totalAssertionsPassed: 0,
+          totalAssertionsEvaluated: 0,
+          metricFormulas: {
+            memoryAccuracyPct: { passed: 0, total: 0, formula: "Fallback" },
+            reasoningAccuracyPct: { passed: 0, total: 0, formula: "Fallback" },
+            learningReliabilityPct: { passed: 0, total: 0, formula: "Fallback" },
+            evidenceVerificationPct: { passed: 0, total: 0, formula: "Fallback" },
+            knowledgeRetentionPct: { passed: 0, total: 0, formula: "Fallback" },
+            biasDetectionPct: { passed: 0, total: 0, formula: "Fallback" },
+            systemStabilityPct: { passed: 0, total: 0, formula: "Fallback" },
+          },
+        },
+        systemAudit: {
+          auditedAt: new Date().toISOString(),
+          overallVerdict: "DEGRADED",
+          phasesVerifiedCount: 0,
+          totalPhasesTarget: 13,
+          databaseConnected: health.databaseConnected,
+          protectedTablesCount: 11,
+          protectedTablesVerified: true,
+          backupsTotal: health.counts.backupsTotal,
+          latestBackupVerified: Boolean(health.latestBackup?.verified),
+          historicalTradesCount: health.counts.tradeHistoryTotal,
+          historicalLessonsCount: health.counts.mkLessonsTotal,
+          knowledgeBankEntriesCount: knowledgeBankReport.counts.totalEntries,
+          knowledgeBankChecksumsOk: knowledgeBankReport.integrityAudit.allChecksumsVerified,
+          deduplicationVerified: false,
+          outageFallbackVerified: false,
+          demoModeLocked: health.demoModeLocked,
+          tradingWorkersUntouched: true,
+          findings: [],
+          documentedIssuesStatus: [],
+          limitations: ["AI Intelligence Testing Lab temporarily isolated."],
+        },
+        recentManualResults: [],
+        testHistory: [],
+        honestLimitations: ["AI Intelligence Testing Lab temporarily isolated."],
+      };
+
+      const labRes = await runIsolatedModule(
+        "AI_TESTING_LAB",
+        8_000,
+        () =>
+          runAiIntelligenceTestingLab(
+            { mode: "LIVE_AND_OFFLINE", recordHistory: false, forceRefresh },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport: memRes.ok ? memoryAiReport : null,
+              marketReport: mktRes.ok ? marketResearchReport : null,
+              criticReport: criticRes.ok ? criticReport : null,
+              strategyReport: stratRes.ok ? strategyResearchReport : null,
+              simulationReport: simRes.ok ? simulationReport : null,
+              learningReport: learnRes.ok ? learningReport : null,
+              councilReport: councilRes.ok ? councilReport : null,
+              metaLearningReport: metaRes.ok ? metaLearningReport : null,
+              validationReport: valRes.ok ? validationReport : null,
+              knowledgeBankReport: kbRes.ok ? knowledgeBankReport : null,
+            }
+          ),
+        fallbackTestingLabReport
+      );
+      if (!labRes.ok && labRes.error) {
+        degradedModules.push({
+          module: "AI_TESTING_LAB",
+          error: labRes.error,
+        });
+      }
+      const testingLabReport = labRes.value;
+
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
     string,
@@ -1170,6 +1263,32 @@ export async function getMasterBrainOverview(
       retrievalLatencyMs: knowledgeBankReport.retrievalLatencyMs,
     },
     knowledgeBankReport,
+    testingLabSummary: {
+      status: "ACTIVE_READ_ONLY",
+      modulesTestedCount: testingLabReport.moduleTests.length,
+      modulesPassedCount: testingLabReport.moduleTests.filter(
+        (m) => m.verdict === "PASS"
+      ).length,
+      modulesFailedCount: testingLabReport.moduleTests.filter(
+        (m) => m.verdict === "FAIL"
+      ).length,
+      modulesDegradedCount: testingLabReport.moduleTests.filter(
+        (m) => m.verdict === "DEGRADED"
+      ).length,
+      modulesInsufficientCount: testingLabReport.moduleTests.filter(
+        (m) => m.verdict === "INSUFFICIENT_EVIDENCE"
+      ).length,
+      offlineSuitesPassedCount: testingLabReport.offlineTests.filter(
+        (o) => o.verdict === "PASS"
+      ).length,
+      offlineSuitesTotalCount: testingLabReport.offlineTests.length,
+      overallLabScorePct: testingLabReport.performanceMetrics.overallLabScorePct,
+      systemAuditStatus: testingLabReport.systemAudit.overallVerdict,
+      demoModeLocked: true,
+      autoActivationBlocked: true,
+      retrievalLatencyMs: testingLabReport.retrievalLatencyMs,
+    },
+    testingLabReport,
   };
     }
   );

@@ -1439,7 +1439,7 @@ export async function runPermanentKnowledgeBank(
       injected.validationReport === undefined;
 
     const marketReport = needUpstreamReports
-      ? await runMarketResearchAi({ limit: 200 }, memoryAiReport)
+      ? await runMarketResearchAi({ limit: 200, offlineOnly: useOfflineOnly }, memoryAiReport)
       : undefined;
 
     const criticReport =
