@@ -11,6 +11,7 @@ import { runSimulationAi } from "@/lib/simulationAi";
 import { runLearningAiResearch } from "@/lib/learningAi";
 import { runAiCouncilDeliberation } from "@/lib/aiCouncil";
 import { runMetaLearningAiAudit } from "@/lib/metaLearningAi";
+import { runIndependentValidationAi } from "@/lib/independentValidationAi";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   invalidateCachePrefixes,
@@ -20,6 +21,7 @@ import {
 import type {
   AiCouncilReport,
   CriticAiReport,
+  IndependentValidationAiReport,
   LearningAiReport,
   MarketResearchReport,
   MasterBrainOverview,
@@ -753,6 +755,82 @@ export async function getMasterBrainOverview(
       }
       const metaLearningReport = metaRes.value;
 
+      const fallbackValidationReport: IndependentValidationAiReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_INDEPENDENT_VALIDATION",
+        researchMode: "LIVE_AND_SYNTHETIC",
+        demoModeLocked: true,
+        databaseConnected: health.databaseConnected,
+        autoActivationBlocked: true,
+        selfModificationBlocked: true,
+        independentFromCouncilConsensus: true,
+        query: { symbol: symbolFilter, researchMode: "LIVE_AND_SYNTHETIC", syntheticSeed: 11100, limit: 200 },
+        overallVerdict: {
+          classification: "INSUFFICIENT_EVIDENCE",
+          confidenceScore: 0,
+          evidenceAccuracyAvg: 0,
+          dataIntegrityAvg: 0,
+          reasoningConsistencyAvg: 0,
+          verifiedModulesCount: 0,
+          rejectedModulesCount: 0,
+          insufficientModulesCount: 9,
+          councilConsensusIgnored: true,
+          councilDivergenceNote: "Independent Validation AI temporarily isolated.",
+          summary: "Independent Validation AI temporarily isolated.",
+        },
+        moduleValidations: [],
+        anomaliesDetected: [],
+        blindValidationTests: [],
+        transparentValidationReport: {
+          reportId: "val_isolated_fallback",
+          title: "Independent Validation AI (Isolated Fallback)",
+          generatedAt: new Date().toISOString(),
+          autoActivationBlocked: true,
+          selfModificationBlocked: true,
+          nonActionableGuardrailPassed: true,
+          forbiddenTermsChecked: [],
+          executiveSummary: "Independent Validation AI temporarily isolated.",
+          identifiedLimitations: ["Module temporarily isolated."],
+          sections: [],
+        },
+        epistemicBreakdown: {
+          verifiedFactsCount: 0,
+          interpretationsCount: 0,
+          uncertainHypothesesCount: 0,
+          policyNote: "Isolated fallback.",
+        },
+      };
+
+      const valRes = await runIsolatedModule(
+        "INDEPENDENT_VALIDATION_AI",
+        8_000,
+        () =>
+          runIndependentValidationAi(
+            { symbol: symbolFilter, limit: 200 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport: memRes.ok ? memoryAiReport : null,
+              marketReport: mktRes.ok ? marketResearchReport : null,
+              criticReport: criticRes.ok ? criticReport : null,
+              strategyReport: stratRes.ok ? strategyResearchReport : null,
+              simulationReport: simRes.ok ? simulationReport : null,
+              learningReport: learnRes.ok ? learningReport : null,
+              councilReport: councilRes.ok ? councilReport : null,
+              metaLearningReport: metaRes.ok ? metaLearningReport : null,
+            }
+          ),
+        fallbackValidationReport
+      );
+      if (!valRes.ok && valRes.error) {
+        degradedModules.push({
+          module: "INDEPENDENT_VALIDATION_AI",
+          error: valRes.error,
+        });
+      }
+      const validationReport = valRes.value;
+
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
     string,
@@ -976,6 +1054,22 @@ export async function getMasterBrainOverview(
       retrievalLatencyMs: metaLearningReport.retrievalLatencyMs,
     },
     metaLearningReport,
+    validationSummary: {
+      status: "ACTIVE_READ_ONLY",
+      overallClassification: validationReport.overallVerdict.classification,
+      overallConfidenceScore: validationReport.overallVerdict.confidenceScore,
+      verifiedModulesCount: validationReport.overallVerdict.verifiedModulesCount,
+      rejectedModulesCount: validationReport.overallVerdict.rejectedModulesCount,
+      insufficientModulesCount: validationReport.overallVerdict.insufficientModulesCount,
+      anomaliesCount: validationReport.anomaliesDetected.length,
+      blindTestsPassed: validationReport.blindValidationTests.filter((t) => t.passed).length,
+      blindTestsTotal: validationReport.blindValidationTests.length,
+      independentFromCouncilConsensus: true,
+      nonActionableGuardrailPassed:
+        validationReport.transparentValidationReport.nonActionableGuardrailPassed,
+      retrievalLatencyMs: validationReport.retrievalLatencyMs,
+    },
+    validationReport,
   };
     }
   );

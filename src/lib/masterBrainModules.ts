@@ -98,4 +98,15 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
       "GET /api/brain/meta-learning -> runMetaLearningAiAudit()",
     accentColor: "cyan",
   },
+  {
+    id: "INDEPENDENT_VALIDATION_AI",
+    name: "Independent Validation AI",
+    phaseTarget: "Phase 11 (Active)",
+    status: "ACTIVE_READ_ONLY",
+    purpose:
+      "Independent read-only blind validator verifying evidence accuracy, data integrity, and reasoning consistency across Phases 2–10 without relying on AI Council consensus, detecting fabricated evidence, data leakage, overfitting, and classifying claims as VERIFIED, REJECTED, or INSUFFICIENT EVIDENCE.",
+    integrationContract:
+      "GET /api/brain/validation -> runIndependentValidationAi()",
+    accentColor: "emerald",
+  },
 ];

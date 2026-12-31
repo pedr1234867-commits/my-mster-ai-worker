@@ -455,6 +455,7 @@ export type CognitiveAgentModule =
   | "LEARNING_AI"
   | "AI_COUNCIL"
   | "META_LEARNING_AI"
+  | "INDEPENDENT_VALIDATION_AI"
   | "MT5_EXECUTOR";
 
 export type LongTermMemoryCategory =
@@ -635,7 +636,8 @@ export type MasterBrainUpcomingAgentId =
   | "SIMULATION_AI"
   | "LEARNING_AI"
   | "AI_COUNCIL"
-  | "META_LEARNING_AI";
+  | "META_LEARNING_AI"
+  | "INDEPENDENT_VALIDATION_AI";
 
 export interface MasterBrainModuleSlot {
   id: "MASTER_AI_BRAIN" | MasterBrainUpcomingAgentId;
@@ -820,6 +822,21 @@ export interface MasterBrainOverview {
     retrievalLatencyMs: number;
   };
   metaLearningReport?: MetaLearningAiReport;
+  validationSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    overallClassification: ValidationClassification;
+    overallConfidenceScore: number;
+    verifiedModulesCount: number;
+    rejectedModulesCount: number;
+    insufficientModulesCount: number;
+    anomaliesCount: number;
+    blindTestsPassed: number;
+    blindTestsTotal: number;
+    independentFromCouncilConsensus: true;
+    nonActionableGuardrailPassed: boolean;
+    retrievalLatencyMs: number;
+  };
+  validationReport?: IndependentValidationAiReport;
 }
 
 // ============================================================================
@@ -2224,6 +2241,127 @@ export interface MetaLearningAiReport {
       sectionTitle: string;
       epistemicTag: LearningEpistemicCategory;
       uncertaintyScore: number;
+      evidenceRefs: string[];
+      body: string;
+    }>;
+  };
+  epistemicBreakdown: {
+    verifiedFactsCount: number;
+    interpretationsCount: number;
+    uncertainHypothesesCount: number;
+    policyNote: string;
+  };
+}
+
+// ============================================================================
+// PHASE 11 — ADVANCED INDEPENDENT VALIDATION AI (Blind & Anti-Groupthink Auditor)
+// ============================================================================
+
+export type ValidationModuleId =
+  | MetaEvaluatedModuleId
+  | "META_LEARNING_AI";
+
+export type ValidationClassification =
+  | "VERIFIED"
+  | "REJECTED"
+  | "INSUFFICIENT_EVIDENCE";
+
+export type ValidationAnomalyCategory =
+  | "FABRICATED_EVIDENCE"
+  | "DATA_LEAKAGE"
+  | "OVERFITTING"
+  | "STATISTICAL_BIAS"
+  | "UNSUPPORTED_CONCLUSION";
+
+export interface ValidationModuleAudit {
+  moduleId: ValidationModuleId;
+  moduleName: string;
+  phaseLabel: string;
+  available: boolean;
+  classification: ValidationClassification;
+  confidenceScore: number; // 0-100
+  evidenceAccuracyScore: number; // 0-100
+  dataIntegrityScore: number; // 0-100
+  reasoningConsistencyScore: number; // 0-100
+  independentFromCouncil: true;
+  evidenceRefs: string[];
+  detectedIssues: string[];
+  limitations: string[];
+}
+
+export interface ValidationAnomalyDetection {
+  anomalyId: string;
+  category: ValidationAnomalyCategory;
+  severity: "CRITICAL" | "WARN" | "INFO";
+  affectedModules: ValidationModuleId[];
+  evidenceRef: string;
+  detail: string;
+  epistemicTag: LearningEpistemicCategory;
+}
+
+export interface ValidationBlindTestResult {
+  testId: string;
+  testLabel: string;
+  originType: "HISTORICAL_DEMO_HOLDOUT" | "UNSEEN_SYNTHETIC_BLIND";
+  seed: number;
+  expectedClassification: ValidationClassification;
+  observedClassification: ValidationClassification;
+  confidenceScore: number;
+  anomalyDetected: ValidationAnomalyCategory | "NONE";
+  passed: boolean;
+  evidenceRef: string;
+  summary: string;
+}
+
+export interface IndependentValidationAiQuery {
+  symbol?: string;
+  researchMode?: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  syntheticSeed?: number;
+  limit?: number;
+}
+
+export interface IndependentValidationAiReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_INDEPENDENT_VALIDATION";
+  researchMode: "LIVE_AND_SYNTHETIC" | "OFFLINE_SYNTHETIC_ONLY";
+  demoModeLocked: true;
+  databaseConnected: boolean;
+  autoActivationBlocked: true;
+  selfModificationBlocked: true;
+  independentFromCouncilConsensus: true;
+  query: IndependentValidationAiQuery;
+  overallVerdict: {
+    classification: ValidationClassification;
+    confidenceScore: number; // 0-100
+    evidenceAccuracyAvg: number;
+    dataIntegrityAvg: number;
+    reasoningConsistencyAvg: number;
+    verifiedModulesCount: number;
+    rejectedModulesCount: number;
+    insufficientModulesCount: number;
+    councilConsensusIgnored: true;
+    councilDivergenceNote: string;
+    summary: string;
+  };
+  moduleValidations: ValidationModuleAudit[];
+  anomaliesDetected: ValidationAnomalyDetection[];
+  blindValidationTests: ValidationBlindTestResult[];
+  transparentValidationReport: {
+    reportId: string;
+    title: string;
+    generatedAt: string;
+    autoActivationBlocked: true;
+    selfModificationBlocked: true;
+    nonActionableGuardrailPassed: boolean;
+    forbiddenTermsChecked: string[];
+    executiveSummary: string;
+    identifiedLimitations: string[];
+    sections: Array<{
+      sectionTitle: string;
+      classification: ValidationClassification;
+      confidenceScore: number;
+      epistemicTag: LearningEpistemicCategory;
       evidenceRefs: string[];
       body: string;
     }>;
