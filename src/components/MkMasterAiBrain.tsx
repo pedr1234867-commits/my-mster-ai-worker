@@ -630,7 +630,7 @@ function resolveModuleVerificationStatus(
     if (kb.persistenceBackend === "SUPABASE_AND_DISK") {
       return {
         svgStatus: `VERIFIED (${kb.verifiedCount}/${kb.totalEntries})`,
-        cardBadge: `PERSISTED ${kb.verifiedCount}/${kb.totalEntries} · v${kb.totalVersionsCount}`,
+        cardBadge: `VERIFIED · PERSISTED ${kb.verifiedCount}/${kb.totalEntries} · v${kb.totalVersionsCount}`,
         color: "#34d399",
         badgeClass: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/45",
         tone: "emerald",
@@ -758,7 +758,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
       const qs = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`/api/brain/master${qs}`, {
         cache: "no-store",
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(25_000),
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));

@@ -139,9 +139,9 @@ export async function getMasterBrainOverview(
     {
       key: cacheKey,
       lkgKey: `${cacheKey}_lkg`,
-      ttlMs: 30_000,
+      ttlMs: 45_000,
       breakerName: "supabase_brain",
-      timeoutMs: 14_000,
+      timeoutMs: 20_000,
       isHealthyResult: (r) => r.databaseConnected,
       onStaleFallback: (lkg, reason) => {
         if (lkg) {
@@ -887,7 +887,7 @@ export async function getMasterBrainOverview(
 
       const kbRes = await runIsolatedModule(
         "PERMANENT_KNOWLEDGE_BANK",
-        8_000,
+        12_000,
         () =>
           runPermanentKnowledgeBank(
             { symbol: symbolFilter, limit: 80 },

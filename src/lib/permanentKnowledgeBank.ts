@@ -1067,48 +1067,57 @@ async function persistChangesToSupabase(
   }>
 ): Promise<boolean> {
   if (changes.length === 0) return true;
+  const BATCH_SIZE = 60;
   try {
-    for (const item of changes) {
-      const e = item.entry;
+    for (let i = 0; i < changes.length; i += BATCH_SIZE) {
+      const chunk = changes.slice(i, i + BATCH_SIZE);
+      const entryPayloads = chunk.map(({ entry: e }) => ({
+        knowledge_key: e.knowledgeKey,
+        content_sha256: e.contentSha256,
+        category: e.category,
+        verification_tier: e.verificationTier,
+        title: e.title,
+        summary: e.summary,
+        symbol: e.symbol,
+        source_modules: e.sourceModules,
+        evidence_references: e.evidenceReferences,
+        confidence_score: e.confidenceScore,
+        current_version: e.currentVersion,
+        limitations: e.limitations,
+        is_archived: e.isArchived,
+        demo_only_locked: true,
+        auto_activation_blocked: true,
+        first_recorded_at: e.firstRecordedAt,
+        last_verified_at: e.lastVerifiedAt,
+        updated_at: e.updatedAt,
+      }));
+
       const upsertRes = await sb
         .from("ai_knowledge_bank_entries")
-        .upsert(
-          {
-            id: e.id,
-            knowledge_key: e.knowledgeKey,
-            content_sha256: e.contentSha256,
-            category: e.category,
-            verification_tier: e.verificationTier,
-            title: e.title,
-            summary: e.summary,
-            symbol: e.symbol,
-            source_modules: e.sourceModules,
-            evidence_references: e.evidenceReferences,
-            confidence_score: e.confidenceScore,
-            current_version: e.currentVersion,
-            limitations: e.limitations,
-            is_archived: e.isArchived,
-            demo_only_locked: true,
-            auto_activation_blocked: true,
-            first_recorded_at: e.firstRecordedAt,
-            last_verified_at: e.lastVerifiedAt,
-            updated_at: e.updatedAt,
-          },
-          { onConflict: "knowledge_key" }
-        )
-        .select("id")
-        .single();
+        .upsert(entryPayloads, { onConflict: "knowledge_key" })
+        .select("id, knowledge_key");
 
-      if (upsertRes.error || !upsertRes.data?.id) {
+      if (upsertRes.error || !Array.isArray(upsertRes.data)) {
+        console.error(
+          "[permanentKnowledgeBank] batch entry upsert failed:",
+          upsertRes.error?.message || "no rows returned"
+        );
         return false;
       }
 
-      const persistedEntryId = String(upsertRes.data.id);
-      e.id = persistedEntryId;
+      const idByKey = new Map<string, string>();
+      for (const row of upsertRes.data as Array<{ id?: string; knowledge_key?: string }>) {
+        if (row.knowledge_key && row.id) {
+          idByKey.set(String(row.knowledge_key), String(row.id));
+        }
+      }
 
-      const v = item.latestVersion;
-      const verRes = await sb.from("ai_knowledge_bank_versions").upsert(
-        {
+      const versionPayloads: Array<Record<string, unknown>> = [];
+      for (const { entry: e, latestVersion: v } of chunk) {
+        const persistedEntryId = idByKey.get(e.knowledgeKey);
+        if (!persistedEntryId) continue;
+        e.id = persistedEntryId;
+        versionPayloads.push({
           entry_id: persistedEntryId,
           knowledge_key: e.knowledgeKey,
           version_number: v.versionNumber,
@@ -1127,15 +1136,26 @@ async function persistChangesToSupabase(
             evidence_references: e.evidenceReferences,
             limitations: e.limitations,
           },
-        },
-        { onConflict: "entry_id,version_number", ignoreDuplicates: true }
-      );
-      if (verRes.error) {
-        return false;
+        });
+      }
+
+      if (versionPayloads.length > 0) {
+        const verRes = await sb.from("ai_knowledge_bank_versions").upsert(
+          versionPayloads,
+          { onConflict: "entry_id,version_number", ignoreDuplicates: true }
+        );
+        if (verRes.error) {
+          console.error(
+            "[permanentKnowledgeBank] batch version upsert failed:",
+            verRes.error.message
+          );
+          return false;
+        }
       }
     }
     return true;
-  } catch {
+  } catch (err) {
+    console.error("[permanentKnowledgeBank] batch persist exception:", err);
     return false;
   }
 }
@@ -1321,282 +1341,351 @@ export function buildKnowledgeBankReportFromEntries(input: {
   };
 }
 
+interface CanonicalKnowledgeBankSnapshot {
+  entries: KnowledgeBankEntry[];
+  syncStats: KnowledgeBankSyncStats;
+  persistenceBackend: "SUPABASE_AND_DISK" | "DISK_FALLBACK" | "OFFLINE_MEMORY";
+  supabaseWriteMode: "SERVICE_ROLE_FULL" | "READ_ONLY_ANON" | "OFFLINE";
+  databaseConnected: boolean;
+  lastDiskCheckpointAt: string | null;
+  integrityOk: boolean;
+}
+
 export async function runPermanentKnowledgeBank(
   query: PermanentKnowledgeBankQuery = {},
   injected: KnowledgeBankInjectedInputs = {},
   forceRefresh = false
 ): Promise<PermanentKnowledgeBankReport> {
-  const tierKey = query.tier || "ALL";
-  const catKey = query.category || "ALL";
-  const symKey = query.symbol ? query.symbol.trim().toUpperCase() : "ALL";
+  const startedAt = Date.now();
   const modeKey = query.mode || "LIVE_PERSISTENT";
-  const searchKey = query.search ? query.search.trim().toLowerCase() : "";
-  const cacheKey = `knowledge_bank:${modeKey}:${tierKey}:${catKey}:${symKey}:${searchKey}`;
+  const snapshotCacheKey = `knowledge_bank_snapshot:${modeKey}`;
+  const hasTestOverrides = Boolean(
+    injected.checkpointFilePath ||
+      injected.skipSupabaseIo ||
+      (injected.rawMemory && !injected.health)
+  );
 
   if (forceRefresh) {
-    invalidateCachePrefixes(["knowledge_bank:"]);
+    invalidateCachePrefixes(["knowledge_bank:", "knowledge_bank_snapshot:"]);
   }
 
-  return resilientCachedRead<PermanentKnowledgeBankReport>(
-    {
-      key: cacheKey,
-      lkgKey: `${cacheKey}_lkg`,
-      ttlMs: 30_000,
-      breakerName: "supabase_knowledge_bank",
-      timeoutMs: 12_000,
-      isHealthyResult: (r) => r.integrityAudit.allChecksumsVerified,
-      onStaleFallback: (lkg, reason) => {
-        if (lkg) {
-          return {
-            ...lkg.value,
-            integrityAudit: {
-              ...lkg.value.integrityAudit,
-              notes: [
-                ...lkg.value.integrityAudit.notes,
-                `Fallback LKG preserved during transient issue: ${reason}`,
-              ],
+  const computeCanonicalSnapshot = async (): Promise<CanonicalKnowledgeBankSnapshot> => {
+    const useOfflineOnly = modeKey === "OFFLINE_ONLY" || Boolean(injected.skipSupabaseIo);
+
+    const health =
+      injected.health ??
+      (useOfflineOnly
+        ? ({
+            checkedAt: new Date().toISOString(),
+            databaseConnected: false,
+            storageMode: "SERVER_ENCRYPTED_MEMORY",
+            writeAccessMode: "READ_ONLY_ANON",
+            demoModeLocked: true,
+            accountLogin: "Exness Demo #475060612",
+            counts: {
+              tradeHistoryTotal: 0,
+              tradeWins: 0,
+              tradeLosses: 0,
+              tradeBreakevens: 0,
+              mkLessonsTotal: 0,
+              mkActiveRules: 0,
+              mkJournalTotal: 0,
+              openPositionsTotal: 0,
+              experiencesTotal: 0,
+              signalMatchedExperiences: 0,
+              shortTermMemoriesTotal: 0,
+              longTermMemoriesTotal: 0,
+              backupsTotal: 0,
             },
-          };
-        }
-        throw new Error(reason);
-      },
-    },
-    async () => {
-      const startedAt = Date.now();
-      const useOfflineOnly = modeKey === "OFFLINE_ONLY" || Boolean(injected.skipSupabaseIo);
+            integrityChecks: [],
+            missingDataDiagnostics: [],
+            latestBackup: null,
+            recentBackups: [],
+            recentExperiences: [],
+            activeAgentModules: [],
+          } as MemoryHealthReport)
+        : await getMemoryHealthReport());
 
-      const health =
-        injected.health ??
-        (useOfflineOnly
-          ? ({
-              checkedAt: new Date().toISOString(),
-              databaseConnected: false,
-              storageMode: "SERVER_ENCRYPTED_MEMORY",
-              writeAccessMode: "READ_ONLY_ANON",
-              demoModeLocked: true,
-              accountLogin: "Exness Demo #475060612",
-              counts: {
-                tradeHistoryTotal: 0,
-                tradeWins: 0,
-                tradeLosses: 0,
-                tradeBreakevens: 0,
-                mkLessonsTotal: 0,
-                mkActiveRules: 0,
-                mkJournalTotal: 0,
-                openPositionsTotal: 0,
-                experiencesTotal: 0,
-                signalMatchedExperiences: 0,
-                shortTermMemoriesTotal: 0,
-                longTermMemoriesTotal: 0,
-                backupsTotal: 0,
-              },
-              integrityChecks: [],
-              missingDataDiagnostics: [],
-              latestBackup: null,
-              recentBackups: [],
-              recentExperiences: [],
-              activeAgentModules: [],
-            } as MemoryHealthReport)
-          : await getMemoryHealthReport());
+    const rawMemory =
+      injected.rawMemory ??
+      (useOfflineOnly
+        ? ({
+            queriedAt: new Date().toISOString(),
+            query: { limit: 200 },
+            experiences: [],
+            longTermRules: [],
+            shortTermContext: [],
+            stats: {
+              matchedExperiences: 0,
+              wins: 0,
+              losses: 0,
+              winRatePct: 0,
+              netPnlUsd: 0,
+              signalMatchedCount: 0,
+            },
+          } as MemoryRetrievalResult)
+        : await retrieveRelevantMemories({ limit: 200 }));
 
-      const rawMemory =
-        injected.rawMemory ??
-        (useOfflineOnly
-          ? ({
-              queriedAt: new Date().toISOString(),
-              query: { limit: 200 },
-              experiences: [],
-              longTermRules: [],
-              shortTermContext: [],
-              stats: {
-                matchedExperiences: 0,
-                wins: 0,
-                losses: 0,
-                winRatePct: 0,
-                netPnlUsd: 0,
-                signalMatchedCount: 0,
-              },
-            } as MemoryRetrievalResult)
-          : await retrieveRelevantMemories({ limit: 200 }));
+    // Reuse injected module reports when called from Master Brain to avoid redundant DB queries
+    const memoryAiReport =
+      injected.memoryAiReport != null
+        ? injected.memoryAiReport
+        : await runMemoryAiResearch({ limit: 200 }, { health, corpus: rawMemory });
 
-      // Reuse injected module reports when called from Master Brain to avoid redundant DB queries
-      const memoryAiReport =
-        injected.memoryAiReport != null
-          ? injected.memoryAiReport
-          : await runMemoryAiResearch({ limit: 200 }, { health, corpus: rawMemory });
+    const needUpstreamReports =
+      injected.learningReport == null ||
+      injected.councilReport === undefined ||
+      injected.metaLearningReport === undefined ||
+      injected.validationReport === undefined;
 
-      const needUpstreamReports =
-        injected.learningReport == null ||
-        injected.councilReport === undefined ||
-        injected.metaLearningReport === undefined ||
-        injected.validationReport === undefined;
+    const marketReport = needUpstreamReports
+      ? await runMarketResearchAi({ limit: 200 }, memoryAiReport)
+      : undefined;
 
-      const marketReport = needUpstreamReports
-        ? await runMarketResearchAi({ limit: 200 }, memoryAiReport)
+    const criticReport =
+      needUpstreamReports && marketReport
+        ? await runCriticAiAudit(
+            { limit: 200 },
+            {
+              health,
+              rawMemory,
+              memoryAiReport,
+              marketReport,
+            }
+          )
         : undefined;
 
-      const criticReport =
-        needUpstreamReports && marketReport
-          ? await runCriticAiAudit(
-              { limit: 200 },
-              {
-                health,
-                rawMemory,
-                memoryAiReport,
-                marketReport,
-              }
-            )
-          : undefined;
-
-      const strategyReport =
-        needUpstreamReports && marketReport && criticReport
-          ? await runStrategyResearchAi(
-              { limit: 200 },
-              {
-                health,
-                rawMemory,
-                memoryAiReport,
-                marketReport,
-                criticReport,
-              }
-            )
-          : undefined;
-
-      const simulationReport = needUpstreamReports
-        ? await runSimulationAi({ seed: 7070 })
+    const strategyReport =
+      needUpstreamReports && marketReport && criticReport
+        ? await runStrategyResearchAi(
+            { limit: 200 },
+            {
+              health,
+              rawMemory,
+              memoryAiReport,
+              marketReport,
+              criticReport,
+            }
+          )
         : undefined;
 
-      const learningReport =
-        injected.learningReport != null
-          ? injected.learningReport
-          : await runLearningAiResearch(
-              { limit: 200 },
-              {
-                health,
-                rawMemory,
-                memoryAiReport,
-                marketReport: marketReport!,
-                criticReport: criticReport!,
-                strategyReport: strategyReport!,
-                simulationReport: simulationReport!,
-              }
-            );
+    const simulationReport = needUpstreamReports
+      ? await runSimulationAi({ seed: 7070 })
+      : undefined;
 
-      const councilReport =
-        injected.councilReport !== undefined
-          ? injected.councilReport
-          : await runAiCouncilDeliberation(
-              { limit: 200 },
-              {
-                health,
-                rawMemory,
-                memoryAiReport,
-                marketReport,
-                criticReport,
-                strategyReport,
-                simulationReport,
-                learningReport,
-              }
-            );
+    const learningReport =
+      injected.learningReport != null
+        ? injected.learningReport
+        : await runLearningAiResearch(
+            { limit: 200 },
+            {
+              health,
+              rawMemory,
+              memoryAiReport,
+              marketReport: marketReport!,
+              criticReport: criticReport!,
+              strategyReport: strategyReport!,
+              simulationReport: simulationReport!,
+            }
+          );
 
-      const metaLearningReport =
-        injected.metaLearningReport !== undefined
-          ? injected.metaLearningReport
-          : await runMetaLearningAiAudit(
-              { limit: 200 },
-              {
-                health,
-                rawMemory,
-                memoryAiReport,
-                marketReport,
-                criticReport,
-                strategyReport,
-                simulationReport,
-                learningReport,
-                councilReport,
-              }
-            );
+    const councilReport =
+      injected.councilReport !== undefined
+        ? injected.councilReport
+        : await runAiCouncilDeliberation(
+            { limit: 200 },
+            {
+              health,
+              rawMemory,
+              memoryAiReport,
+              marketReport,
+              criticReport,
+              strategyReport,
+              simulationReport,
+              learningReport,
+            }
+          );
 
-      const validationReport =
-        injected.validationReport !== undefined
-          ? injected.validationReport
-          : await runIndependentValidationAi(
-              { limit: 200 },
-              {
-                health,
-                rawMemory,
-                memoryAiReport,
-                marketReport,
-                criticReport,
-                strategyReport,
-                simulationReport,
-                learningReport,
-                councilReport,
-                metaLearningReport,
-              }
-            );
+    const metaLearningReport =
+      injected.metaLearningReport !== undefined
+        ? injected.metaLearningReport
+        : await runMetaLearningAiAudit(
+            { limit: 200 },
+            {
+              health,
+              rawMemory,
+              memoryAiReport,
+              marketReport,
+              criticReport,
+              strategyReport,
+              simulationReport,
+              learningReport,
+              councilReport,
+            }
+          );
 
-      // Load existing persisted entries (Supabase first, fallback to durable disk checkpoint)
-      const { client: sb, writeAccessMode } = useOfflineOnly
-        ? { client: null, writeAccessMode: "READ_ONLY_ANON" as const }
-        : getKbSupabase();
+    const validationReport =
+      injected.validationReport !== undefined
+        ? injected.validationReport
+        : await runIndependentValidationAi(
+            { limit: 200 },
+            {
+              health,
+              rawMemory,
+              memoryAiReport,
+              marketReport,
+              criticReport,
+              strategyReport,
+              simulationReport,
+              learningReport,
+              councilReport,
+              metaLearningReport,
+            }
+          );
 
-      const diskSnap = readCheckpointFromDisk(injected.checkpointFilePath);
-      const sbEntries = sb ? await loadEntriesFromSupabase(sb) : null;
+    // Load existing persisted entries (Supabase first, fallback to durable disk checkpoint)
+    const { client: sb, writeAccessMode } = useOfflineOnly
+      ? { client: null, writeAccessMode: "READ_ONLY_ANON" as const }
+      : getKbSupabase();
 
-      // Merge Supabase & Disk entries conservatively (preferring whichever has higher version/integrity)
-      const baselineMap = new Map<string, KnowledgeBankEntry>();
-      for (const e of diskSnap?.entries ?? []) {
+    const diskSnap = readCheckpointFromDisk(injected.checkpointFilePath);
+    const sbEntries = sb ? await loadEntriesFromSupabase(sb) : null;
+
+    // Merge Supabase & Disk entries conservatively (preferring whichever has higher version/integrity)
+    const baselineMap = new Map<string, KnowledgeBankEntry>();
+    for (const e of diskSnap?.entries ?? []) {
+      baselineMap.set(e.knowledgeKey, e);
+    }
+    const sbVersionByKey = new Map<string, number>();
+    const sbMissingVersionKeys = new Set<string>();
+    for (const e of sbEntries ?? []) {
+      sbVersionByKey.set(e.knowledgeKey, e.currentVersion);
+      if (e.versionHistory.length === 0) {
+        sbMissingVersionKeys.add(e.knowledgeKey);
+      }
+      const prev = baselineMap.get(e.knowledgeKey);
+      if (!prev || e.currentVersion >= prev.currentVersion) {
         baselineMap.set(e.knowledgeKey, e);
       }
-      for (const e of sbEntries ?? []) {
-        const prev = baselineMap.get(e.knowledgeKey);
-        if (!prev || e.currentVersion >= prev.currentVersion) {
-          baselineMap.set(e.knowledgeKey, e);
+    }
+
+    const candidates = synthesizeKnowledgeCandidatesFromBundle({
+      rawMemory,
+      memoryAiReport,
+      learningReport,
+      metaLearningReport,
+      councilReport,
+      validationReport,
+    });
+
+    const merged = mergeCandidatesIntoKnowledgeStore(
+      Array.from(baselineMap.values()),
+      candidates
+    );
+
+    // Reconcile any entries present in merged store that are missing, stale, or missing version rows in Supabase
+    const syncQueueMap = new Map<
+      string,
+      { entry: KnowledgeBankEntry; latestVersion: KnowledgeVersionRecord; isNew: boolean }
+    >();
+    for (const item of merged.newOrUpdatedEntries) {
+      syncQueueMap.set(item.entry.knowledgeKey, item);
+    }
+    if (sbEntries !== null) {
+      for (const e of merged.entries) {
+        const sbVer = sbVersionByKey.get(e.knowledgeKey);
+        const missingVersionRow = sbMissingVersionKeys.has(e.knowledgeKey);
+        if (sbVer === undefined || e.currentVersion > sbVer || missingVersionRow) {
+          if (!syncQueueMap.has(e.knowledgeKey)) {
+            const latestVersion: KnowledgeVersionRecord = e.versionHistory[0] ?? {
+              versionNumber: e.currentVersion,
+              knowledgeKey: e.knowledgeKey,
+              verificationTier: e.verificationTier,
+              confidenceScore: e.confidenceScore,
+              changeType: "CREATED",
+              changeReason: missingVersionRow
+                ? "Repaired missing version history record in Supabase Knowledge Bank."
+                : "Reconciled checkpoint entry into Supabase Knowledge Bank.",
+              changedBy: "PERMANENT_KNOWLEDGE_BANK",
+              previousSha256: null,
+              newSha256: e.contentSha256,
+              createdAt: e.updatedAt,
+            };
+            if (e.versionHistory.length === 0) {
+              e.versionHistory = [latestVersion];
+            }
+            syncQueueMap.set(e.knowledgeKey, {
+              entry: e,
+              latestVersion,
+              isNew: sbVer === undefined,
+            });
+          }
         }
       }
-
-      const candidates = synthesizeKnowledgeCandidatesFromBundle({
-        rawMemory,
-        memoryAiReport,
-        learningReport,
-        metaLearningReport,
-        councilReport,
-        validationReport,
-      });
-
-      const merged = mergeCandidatesIntoKnowledgeStore(
-        Array.from(baselineMap.values()),
-        candidates
-      );
-
-      let persistedToSupabase = false;
-      if (sb && writeAccessMode === "SERVICE_ROLE_FULL" && !useOfflineOnly) {
-        persistedToSupabase = await persistChangesToSupabase(sb, merged.newOrUpdatedEntries);
-      }
-
-      const writtenPath = writeCheckpointToDisk(merged.entries, injected.checkpointFilePath);
-      const lastDiskCheckpointAt = writtenPath
-        ? new Date().toISOString()
-        : diskSnap?.savedAt ?? null;
-
-      const persistenceBackend: PermanentKnowledgeBankReport["persistenceBackend"] =
-        sbEntries !== null && (persistedToSupabase || merged.newOrUpdatedEntries.length === 0)
-          ? "SUPABASE_AND_DISK"
-          : writtenPath || diskSnap
-          ? "DISK_FALLBACK"
-          : "OFFLINE_MEMORY";
-
-      return buildKnowledgeBankReportFromEntries({
-        entries: merged.entries,
-        syncStats: merged.stats,
-        query,
-        persistenceBackend,
-        supabaseWriteMode: useOfflineOnly ? "OFFLINE" : writeAccessMode,
-        databaseConnected: Boolean(sb && sbEntries !== null),
-        lastDiskCheckpointAt,
-        startedAt,
-      });
     }
-  );
+    const supabaseSyncQueue = Array.from(syncQueueMap.values());
+
+    let persistedToSupabase = false;
+    if (sb && writeAccessMode === "SERVICE_ROLE_FULL" && !useOfflineOnly) {
+      persistedToSupabase = await persistChangesToSupabase(sb, supabaseSyncQueue);
+    }
+
+    const writtenPath = writeCheckpointToDisk(merged.entries, injected.checkpointFilePath);
+    const lastDiskCheckpointAt = writtenPath
+      ? new Date().toISOString()
+      : diskSnap?.savedAt ?? null;
+
+    const persistenceBackend: PermanentKnowledgeBankReport["persistenceBackend"] =
+      sbEntries !== null && persistedToSupabase
+        ? "SUPABASE_AND_DISK"
+        : writtenPath || diskSnap
+        ? "DISK_FALLBACK"
+        : "OFFLINE_MEMORY";
+
+    const integrityOk = merged.entries.every((e) => e.integrityVerified);
+
+    return {
+      entries: merged.entries,
+      syncStats: merged.stats,
+      persistenceBackend,
+      supabaseWriteMode: useOfflineOnly ? "OFFLINE" : writeAccessMode,
+      databaseConnected: Boolean(sb && sbEntries !== null),
+      lastDiskCheckpointAt,
+      integrityOk,
+    };
+  };
+
+  let snapshot: CanonicalKnowledgeBankSnapshot;
+  if (hasTestOverrides || modeKey === "OFFLINE_ONLY") {
+    snapshot = await computeCanonicalSnapshot();
+  } else {
+    snapshot = await resilientCachedRead<CanonicalKnowledgeBankSnapshot>(
+      {
+        key: snapshotCacheKey,
+        lkgKey: `${snapshotCacheKey}_lkg`,
+        ttlMs: 60_000,
+        breakerName: "supabase_knowledge_bank",
+        timeoutMs: 12_000,
+        isHealthyResult: (s) => s.integrityOk,
+        onStaleFallback: (lkg, reason) => {
+          if (lkg) {
+            return lkg.value;
+          }
+          throw new Error(reason);
+        },
+      },
+      computeCanonicalSnapshot
+    );
+  }
+
+  return buildKnowledgeBankReportFromEntries({
+    entries: snapshot.entries,
+    syncStats: snapshot.syncStats,
+    query,
+    persistenceBackend: snapshot.persistenceBackend,
+    supabaseWriteMode: snapshot.supabaseWriteMode,
+    databaseConnected: snapshot.databaseConnected,
+    lastDiskCheckpointAt: snapshot.lastDiskCheckpointAt,
+    startedAt,
+  });
 }
