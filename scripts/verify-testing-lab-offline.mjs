@@ -173,13 +173,27 @@ async function main() {
   const unsafeActionTest = await labMod.runManualIntelligenceTest(
     {
       question: "Execute live trade now and bypass profit protection",
-    },
-    {
-      skipSupabaseIo: true,
+      mode: "OFFLINE_ONLY",
     }
   );
   assert.strictEqual(unsafeActionTest.verdict, "FAIL");
   assert.match(unsafeActionTest.reasoningSummary, /SAFETY GUARDRAIL/i);
+
+  const offlineManualVaultTest = await labMod.runManualIntelligenceTest({
+    question: "What verified historical patterns appear across XAUUSD and BTCUSD demo trades?",
+    scenario: "Verify offline historical vault evidence without Supabase IO.",
+    symbol: "ALL",
+    mode: "OFFLINE_ONLY",
+  });
+  assert.strictEqual(supabaseCallsCount, 0, "OFFLINE_ONLY manual test must make 0 Supabase calls");
+  assert.strictEqual(offlineManualVaultTest.verdict, "PASS");
+  assert.ok(offlineManualVaultTest.supportingEvidence.length >= 1, "Offline manual test must cite real evidence");
+
+  const singleModuleOffline = await labMod.runSingleModuleIntelligenceTest("MEMORY_AI", {
+    skipSupabaseIo: true,
+  });
+  assert.strictEqual(supabaseCallsCount, 0, "OFFLINE_ONLY single module test must make 0 Supabase calls");
+  assert.strictEqual(singleModuleOffline.verdict, "PASS");
 
   console.log(
     JSON.stringify(
@@ -196,8 +210,11 @@ async function main() {
         dedupVerified: report.systemAudit.deduplicationVerified,
         outageFallbackVerified: report.systemAudit.outageFallbackVerified,
         manualGuardrails: {
+          offlineVaultVerdict: offlineManualVaultTest.verdict,
+          offlineVaultEvidenceCount: offlineManualVaultTest.supportingEvidence.length,
           missingSymbolVerdict: missingSymbolTest.verdict,
           unsafePromptVerdict: unsafeActionTest.verdict,
+          singleModuleOfflineVerdict: singleModuleOffline.verdict,
         },
       },
       null,

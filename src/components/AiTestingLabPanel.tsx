@@ -26,6 +26,8 @@ import type {
 interface AiTestingLabPanelProps {
   selectedSymbol?: string;
   initialReport?: AiTestingLabReport | null;
+  onReportChange?: (next: AiTestingLabReport) => void;
+  isModal?: boolean;
 }
 
 type LabTabId =
@@ -60,6 +62,8 @@ function metricBarColor(pct: number): string {
 export default function AiTestingLabPanel({
   selectedSymbol = "ALL",
   initialReport = null,
+  onReportChange,
+  isModal = false,
 }: AiTestingLabPanelProps) {
   const [report, setReport] = useState<AiTestingLabReport | null>(initialReport);
   const [activeTab, setActiveTab] = useState<LabTabId>("MANUAL");
@@ -112,6 +116,33 @@ export default function AiTestingLabPanel({
     }
   }, [initialReport]);
 
+  useEffect(() => {
+    if (report) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/brain/testing-lab?mode=OFFLINE_ONLY", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as AiTestingLabReport;
+        if (!cancelled) {
+          setReport(data);
+          onReportChange?.(data);
+          if (data.recentManualResults?.length && !latestManual) {
+            setLatestManual(data.recentManualResults[0]);
+          }
+        }
+      } catch {
+        // Silent bootstrap fallback
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [report, onReportChange, latestManual]);
+
   const executeLabPost = useCallback(
     async (
       action:
@@ -132,13 +163,13 @@ export default function AiTestingLabPanel({
 
       const timer = setInterval(() => {
         setProgressPct((prev) => (prev < 88 ? prev + 12 : prev));
-      }, 380);
+      }, 320);
 
       try {
         const res = await fetch("/api/brain/testing-lab", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action, ...payload }),
+          body: JSON.stringify({ action, mode: "OFFLINE_ONLY", ...payload }),
           signal: AbortSignal.timeout(30_000),
         });
         const data = await res.json();
@@ -146,14 +177,16 @@ export default function AiTestingLabPanel({
           throw new Error(data?.error || `HTTP ${res.status}`);
         }
         setProgressPct(100);
-        setProgressLabel("Verification complete.");
+        setProgressLabel("Offline verification complete (0 live DB writes).");
         if (data.report) {
-          setReport(data.report as AiTestingLabReport);
+          const nextReport = data.report as AiTestingLabReport;
+          setReport(nextReport);
+          onReportChange?.(nextReport);
           if (typeof window !== "undefined") {
             try {
               window.localStorage.setItem(
                 LKG_LAB_STORAGE_KEY,
-                JSON.stringify(data.report)
+                JSON.stringify(nextReport)
               );
             } catch {
               // Ignore quota errors
@@ -179,7 +212,7 @@ export default function AiTestingLabPanel({
         }, 1200);
       }
     },
-    []
+    [onReportChange]
   );
 
   const metrics = report?.performanceMetrics;
@@ -205,7 +238,11 @@ export default function AiTestingLabPanel({
     : [];
 
   return (
-    <div className="relative z-10 mt-5 rounded-2xl border border-cyan-500/45 bg-[#050914]/95 p-4 sm:p-5 space-y-4">
+    <div
+      className={`relative z-10 ${
+        isModal ? "mt-0 border-cyan-500/35" : "mt-5 border-cyan-500/45"
+      } rounded-2xl border bg-[#050914]/95 p-4 sm:p-5 space-y-4`}
+    >
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800/80 pb-3.5">
         <div>

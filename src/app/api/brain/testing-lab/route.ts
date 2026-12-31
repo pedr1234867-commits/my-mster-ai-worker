@@ -68,21 +68,25 @@ export async function POST(req: NextRequest) {
     };
 
     const action = body.action || "TEST_ALL_MODULES";
+    const mode: "LIVE_AND_OFFLINE" | "OFFLINE_ONLY" =
+      body.mode === "LIVE_AND_OFFLINE" ? "LIVE_AND_OFFLINE" : "OFFLINE_ONLY";
 
     if (action === "RUN_MANUAL_TEST") {
       const manualResult = await runManualIntelligenceTest({
         question: body.question || "",
         scenario: body.scenario,
         symbol: body.symbol,
+        mode,
       });
       const report = await runAiIntelligenceTestingLab({
-        mode: body.mode || "LIVE_AND_OFFLINE",
+        mode,
         forceRefresh: false,
         recordHistory: false,
       });
       return NextResponse.json({
         ok: manualResult.verdict !== "FAIL",
         action,
+        mode,
         manualResult,
         report,
       });
@@ -95,15 +99,19 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const singleModuleResult = await runSingleModuleIntelligenceTest(body.moduleId);
+      const singleModuleResult = await runSingleModuleIntelligenceTest(
+        body.moduleId,
+        mode === "OFFLINE_ONLY" ? { skipSupabaseIo: true } : {}
+      );
       const report = await runAiIntelligenceTestingLab({
-        mode: body.mode || "LIVE_AND_OFFLINE",
+        mode,
         forceRefresh: false,
         recordHistory: false,
       });
       return NextResponse.json({
         ok: singleModuleResult.verdict !== "FAIL",
         action,
+        mode,
         singleModuleResult,
         report,
       });
@@ -119,6 +127,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         ok: offlineTests.every((t) => t.verdict === "PASS"),
         action,
+        mode: "OFFLINE_ONLY",
         offlineTests,
         report,
       });
@@ -126,13 +135,14 @@ export async function POST(req: NextRequest) {
 
     if (action === "TEST_ALL_MODULES" || action === "RUN_SYSTEM_AUDIT") {
       const report = await runAiIntelligenceTestingLab({
-        mode: body.mode || "LIVE_AND_OFFLINE",
+        mode,
         forceRefresh: true,
         recordHistory: true,
       });
       return NextResponse.json({
         ok: report.systemAudit.overallVerdict !== "FAIL",
         action,
+        mode,
         report,
       });
     }

@@ -4,18 +4,22 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   AlertTriangle,
+  ArrowDown,
   Brain,
   CheckCircle2,
   Cpu,
   Database,
+  FlaskConical,
   Layers,
   Lock,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
+  X,
 } from "lucide-react";
 import type {
+  AiTestingLabReport,
   MasterBrainOverview,
   MkMentalityLesson,
 } from "@/types/system";
@@ -842,9 +846,66 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
   const [selectedSymbol, setSelectedSymbol] = useState<string>("ALL");
   const [loading, setLoading] = useState<boolean>(true);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [testingLabOpen, setTestingLabOpen] = useState<boolean>(false);
+  const [liveLabReport, setLiveLabReport] = useState<AiTestingLabReport | null>(null);
   const inFlightRef = useRef<boolean>(false);
+  const testingLabInlineRef = useRef<HTMLDivElement | null>(null);
 
   const LKG_BRAIN_KEY = "exness_lkg_master_brain_v1";
+
+  useEffect(() => {
+    if (overview?.testingLabReport) {
+      setLiveLabReport(overview.testingLabReport);
+    }
+  }, [overview?.testingLabReport]);
+
+  useEffect(() => {
+    if (!testingLabOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setTestingLabOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [testingLabOpen]);
+
+  const handleTestingLabReportChange = useCallback((next: AiTestingLabReport) => {
+    setLiveLabReport(next);
+    setOverview((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        testingLabReport: next,
+        testingLabSummary: {
+          status: "ACTIVE_READ_ONLY",
+          modulesTestedCount: next.moduleTests.length,
+          modulesPassedCount: next.moduleTests.filter((m) => m.verdict === "PASS").length,
+          modulesFailedCount: next.moduleTests.filter((m) => m.verdict === "FAIL").length,
+          modulesDegradedCount: next.moduleTests.filter((m) => m.verdict === "DEGRADED").length,
+          modulesInsufficientCount: next.moduleTests.filter(
+            (m) => m.verdict === "INSUFFICIENT_EVIDENCE"
+          ).length,
+          offlineSuitesPassedCount: next.offlineTests.filter((o) => o.verdict === "PASS").length,
+          offlineSuitesTotalCount: next.offlineTests.length,
+          overallLabScorePct: next.performanceMetrics.overallLabScorePct,
+          systemAuditStatus: next.systemAudit.overallVerdict,
+          demoModeLocked: true,
+          autoActivationBlocked: true,
+          retrievalLatencyMs: next.retrievalLatencyMs,
+        },
+      };
+    });
+  }, []);
+
+  const handleSlotCardClick = useCallback((slotId: string) => {
+    if (slotId === "AI_TESTING_LAB") {
+      setTestingLabOpen(true);
+      return;
+    }
+    const target = document.getElementById(`phase-panel-${slotId}`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, []);
 
   const loadMasterBrain = useCallback(async (symbol: string, forceRefresh = false) => {
     if (inFlightRef.current) return;
@@ -995,7 +1056,15 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTestingLabOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/50 shadow-lg shadow-cyan-500/10 transition"
+          >
+            <FlaskConical className="w-3.5 h-3.5 text-cyan-300" />
+            Open AI Testing Lab
+          </button>
           <button
             type="button"
             onClick={() => void loadMasterBrain(selectedSymbol, true)}
@@ -1217,6 +1286,13 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   np.id === "p36" ||
                   np.id === "p37" ||
                   np.id === "p38";
+                const isLabConduit =
+                  np.id === "p54" ||
+                  np.id === "p55" ||
+                  np.id === "p56" ||
+                  np.id === "p57" ||
+                  np.id === "p58" ||
+                  np.id === "p59";
                 const valColor = resolveModuleVerificationStatus(
                   "INDEPENDENT_VALIDATION_AI",
                   overview,
@@ -1229,17 +1305,28 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   loading,
                   errorText
                 ).color;
-                const conduitStroke = isKnowledgeBankConduit
+                const labColor = resolveModuleVerificationStatus(
+                  "AI_TESTING_LAB",
+                  overview,
+                  loading,
+                  errorText
+                ).color;
+                const conduitStroke = isLabConduit
+                  ? labColor
+                  : isKnowledgeBankConduit
                   ? kbColor
                   : isValidationConduit
                   ? valColor
                   : np.stroke;
-                const conduitParticle = isKnowledgeBankConduit
+                const conduitParticle = isLabConduit
+                  ? labColor
+                  : isKnowledgeBankConduit
                   ? kbColor
                   : isValidationConduit
                   ? valColor
                   : np.particleColor;
-                const isHighlighted = isKnowledgeBankConduit || isValidationConduit;
+                const isHighlighted =
+                  isKnowledgeBankConduit || isValidationConduit || isLabConduit;
                 return (
                   <g key={np.id}>
                     <path
@@ -1289,9 +1376,37 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                 const nodeColor = resolved ? resolved.color : node.defaultColor;
                 const isValNode = node.slotId === "INDEPENDENT_VALIDATION_AI";
                 const isKbNode = node.slotId === "PERMANENT_KNOWLEDGE_BANK";
-                const isRingNode = isValNode || isKbNode;
+                const isLabNode = node.slotId === "AI_TESTING_LAB";
+                const isRingNode = isValNode || isKbNode || isLabNode;
                 return (
-                  <g key={`${node.cx}-${node.cy}-${idx}`}>
+                  <g
+                    key={`${node.cx}-${node.cy}-${idx}`}
+                    className={node.slotId ? "cursor-pointer" : undefined}
+                    role={node.slotId ? "button" : undefined}
+                    tabIndex={node.slotId ? 0 : undefined}
+                    onClick={
+                      node.slotId
+                        ? () => handleSlotCardClick(node.slotId!)
+                        : undefined
+                    }
+                    onKeyDown={
+                      node.slotId
+                        ? (e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleSlotCardClick(node.slotId!);
+                            }
+                          }
+                        : undefined
+                    }
+                  >
+                    {node.slotId && (
+                      <title>
+                        {isLabNode
+                          ? "Click to open AI Intelligence Testing Laboratory"
+                          : `Click to jump to ${node.label || node.slotId}`}
+                      </title>
+                    )}
                     {isRingNode && (
                       <circle
                         cx={node.cx}
@@ -1741,33 +1856,39 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            11 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI + AI Council + Meta-Learning AI + Independent Validation AI + Permanent Knowledge Bank)
+            12 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI + AI Council + Meta-Learning AI + Independent Validation AI + Permanent Knowledge Bank + AI Intelligence Testing Laboratory)
           </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {(overview?.moduleSlots || MASTER_BRAIN_MODULE_SLOTS).map((slot) => {
             const isActive = slot.status === "ACTIVE_READ_ONLY";
+            const isTestingLab = slot.id === "AI_TESTING_LAB";
             const liveStatus = isActive
               ? resolveModuleVerificationStatus(slot.id, overview, loading, errorText)
               : null;
-            const cardBorderTone =
-              liveStatus?.tone === "rose"
-                ? "bg-rose-500/10 border-rose-400/55 shadow-lg shadow-rose-500/10"
-                : liveStatus?.tone === "amber"
-                ? "bg-amber-400/15 border-amber-400/55 shadow-lg shadow-amber-400/10"
-                : liveStatus?.tone === "emerald"
-                ? "bg-emerald-500/10 border-emerald-400/50 shadow-lg shadow-emerald-500/10"
-                : liveStatus?.tone === "cyan"
-                ? "bg-cyan-500/10 border-cyan-400/50 shadow-lg shadow-cyan-500/10"
-                : "bg-[#070b16]/85 border-slate-800/90";
+            const cardBorderTone = isTestingLab
+              ? "bg-cyan-500/15 border-cyan-400/70 hover:border-cyan-300 hover:bg-cyan-500/20 shadow-lg shadow-cyan-500/15 cursor-pointer"
+              : liveStatus?.tone === "rose"
+              ? "bg-rose-500/10 border-rose-400/55 hover:border-rose-300 shadow-lg shadow-rose-500/10 cursor-pointer"
+              : liveStatus?.tone === "amber"
+              ? "bg-amber-400/15 border-amber-400/55 hover:border-amber-300 shadow-lg shadow-amber-400/10 cursor-pointer"
+              : liveStatus?.tone === "emerald"
+              ? "bg-emerald-500/10 border-emerald-400/50 hover:border-emerald-300 shadow-lg shadow-emerald-500/10 cursor-pointer"
+              : liveStatus?.tone === "cyan"
+              ? "bg-cyan-500/10 border-cyan-400/50 hover:border-cyan-300 shadow-lg shadow-cyan-500/10 cursor-pointer"
+              : "bg-[#070b16]/85 border-slate-800/90";
             return (
-              <div
+              <button
                 key={slot.id}
-                className={`rounded-xl p-3 border transition ${cardBorderTone}`}
+                type="button"
+                onClick={() => handleSlotCardClick(slot.id)}
+                data-module-card={slot.id}
+                className={`text-left w-full rounded-xl p-3 border transition ${cardBorderTone}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-white truncate">
+                  <span className="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                    {isTestingLab && <FlaskConical className="w-3.5 h-3.5 text-cyan-300 shrink-0" />}
                     {slot.name}
                   </span>
                   <span
@@ -1783,77 +1904,173 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                 <p className="text-[11px] text-slate-400 mt-1.5 leading-snug">
                   {slot.purpose}
                 </p>
-                <div className="text-[10px] font-mono text-slate-500 mt-2 truncate" title={slot.integrationContract}>
-                  {slot.integrationContract}
+                <div className="flex items-center justify-between gap-2 mt-2">
+                  <span
+                    className="text-[10px] font-mono text-slate-500 truncate"
+                    title={slot.integrationContract}
+                  >
+                    {slot.integrationContract}
+                  </span>
+                  {isTestingLab ? (
+                    <span className="shrink-0 px-2 py-0.5 rounded-md text-[10px] font-mono font-extrabold bg-cyan-500/25 text-cyan-200 border border-cyan-400/50">
+                      Open Testing Lab →
+                    </span>
+                  ) : isActive ? (
+                    <span className="shrink-0 text-[10px] font-mono text-slate-400">
+                      View Panel →
+                    </span>
+                  ) : null}
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
       </div>
 
       {/* PHASE 3: ADVANCED MEMORY AI RESEARCH PANEL (Connected Read-Only to Master Brain) */}
-      <MemoryAiResearchPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.memoryAiReport ?? null}
-      />
+      <div id="phase-panel-MEMORY_AI">
+        <MemoryAiResearchPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.memoryAiReport ?? null}
+        />
+      </div>
 
       {/* PHASE 4: MARKET RESEARCH AI PANEL (Connected Read-Only to Master Brain & Memory AI) */}
-      <MarketResearchAiPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.marketResearchReport ?? null}
-      />
+      <div id="phase-panel-MARKET_RESEARCH_AI">
+        <MarketResearchAiPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.marketResearchReport ?? null}
+        />
+      </div>
 
       {/* PHASE 5: ADVANCED CRITIC AI PANEL (Independent Audit of Master Brain, Memory AI, Market Research AI & Simulations) */}
-      <CriticAiPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.criticReport ?? null}
-      />
+      <div id="phase-panel-CRITIC_AI">
+        <CriticAiPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.criticReport ?? null}
+        />
+      </div>
 
       {/* PHASE 6: STRATEGY RESEARCH AI PANEL (Educational Historical Research, Bias & Synthetic Methodology Lab) */}
-      <StrategyResearchAiPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.strategyResearchReport ?? null}
-      />
+      <div id="phase-panel-STRATEGY_RESEARCH_AI">
+        <StrategyResearchAiPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.strategyResearchReport ?? null}
+        />
+      </div>
 
       {/* PHASE 7: ADVANCED SIMULATION AI PANEL (Offline Synthetic Monte Carlo & Perturbation Stress Lab) */}
-      <SimulationAiPanel initialReport={overview?.simulationReport ?? null} />
+      <div id="phase-panel-SIMULATION_AI">
+        <SimulationAiPanel initialReport={overview?.simulationReport ?? null} />
+      </div>
 
       {/* PHASE 8: ADVANCED LEARNING AI PANEL (Read-Only Evidence Evaluator, Contradiction & Decay Auditor) */}
-      <LearningAiPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.learningReport ?? null}
-      />
+      <div id="phase-panel-LEARNING_AI">
+        <LearningAiPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.learningReport ?? null}
+        />
+      </div>
 
       {/* PHASE 9: ADVANCED AI COUNCIL PANEL (Multi-Agent Evidence-Weighted Deliberation Board) */}
-      <AiCouncilPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.councilReport ?? null}
-      />
+      <div id="phase-panel-AI_COUNCIL">
+        <AiCouncilPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.councilReport ?? null}
+        />
+      </div>
 
       {/* PHASE 10: ADVANCED META-LEARNING AI PANEL (Read-Only Research Quality Auditor) */}
-      <MetaLearningAiPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.metaLearningReport ?? null}
-      />
+      <div id="phase-panel-META_LEARNING_AI">
+        <MetaLearningAiPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.metaLearningReport ?? null}
+        />
+      </div>
 
       {/* PHASE 11: ADVANCED INDEPENDENT VALIDATION AI PANEL (Blind & Anti-Groupthink Auditor) */}
-      <IndependentValidationPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.validationReport ?? null}
-      />
+      <div id="phase-panel-INDEPENDENT_VALIDATION_AI">
+        <IndependentValidationPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.validationReport ?? null}
+        />
+      </div>
 
       {/* PHASE 12: ADVANCED PERMANENT KNOWLEDGE BANK PANEL */}
-      <PermanentKnowledgeBankPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.knowledgeBankReport ?? null}
-      />
+      <div id="phase-panel-PERMANENT_KNOWLEDGE_BANK">
+        <PermanentKnowledgeBankPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={overview?.knowledgeBankReport ?? null}
+        />
+      </div>
 
       {/* PHASE 13: ADVANCED AI INTELLIGENCE TESTING LABORATORY PANEL */}
-      <AiTestingLabPanel
-        selectedSymbol={selectedSymbol}
-        initialReport={overview?.testingLabReport ?? null}
-      />
+      <div id="phase-panel-AI_TESTING_LAB" ref={testingLabInlineRef}>
+        <AiTestingLabPanel
+          selectedSymbol={selectedSymbol}
+          initialReport={liveLabReport ?? overview?.testingLabReport ?? null}
+          onReportChange={handleTestingLabReportChange}
+        />
+      </div>
+
+      {/* DEDICATED INTERACTIVE AI INTELLIGENCE TESTING LABORATORY MODAL */}
+      {testingLabOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Dedicated AI Intelligence Testing Laboratory"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTestingLabOpen(false);
+          }}
+        >
+          <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border border-cyan-500/50 bg-[#040814] shadow-2xl shadow-cyan-500/20 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <FlaskConical className="w-4 h-4 text-cyan-300" />
+                <span className="text-xs sm:text-sm font-extrabold text-white">
+                  Dedicated AI Intelligence Testing Laboratory
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                  OFFLINE &amp; EDUCATIONAL · DEMO LOCKED
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTestingLabOpen(false);
+                    testingLabInlineRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                  Inline View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTestingLabOpen(false)}
+                  aria-label="Close Testing Laboratory"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/40"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <AiTestingLabPanel
+              isModal
+              selectedSymbol={selectedSymbol}
+              initialReport={liveLabReport ?? overview?.testingLabReport ?? null}
+              onReportChange={handleTestingLabReportChange}
+            />
+          </div>
+        </div>
+      )}
     </section>
   );
 }
