@@ -26,6 +26,8 @@ export const PROTECTED_SUPABASE_TABLES = [
   "ai_memory_long_term",
   "ai_memory_short_term",
   "ai_memory_backups",
+  "ai_knowledge_bank_entries",
+  "ai_knowledge_bank_versions",
 ] as const;
 
 /**

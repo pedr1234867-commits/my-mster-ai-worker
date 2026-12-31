@@ -18,6 +18,7 @@ import {
   MemoryHealthReport,
   MemoryRetrievalResult,
 } from "@/types/system";
+import PermanentKnowledgeBankPanel from "@/components/PermanentKnowledgeBankPanel";
 
 interface MemoryHealthPanelProps {
   onStatusMessage?: (msg: string) => void;
@@ -626,6 +627,12 @@ export default function MemoryHealthPanel({ onStatusMessage }: MemoryHealthPanel
           </table>
         </div>
       </div>
+
+      {/* PHASE 12: PERMANENT KNOWLEDGE BANK IN EXISTING MEMORY SECTION */}
+      <PermanentKnowledgeBankPanel
+        selectedSymbol="ALL"
+        onStatusMessage={onStatusMessage}
+      />
     </div>
   );
 }

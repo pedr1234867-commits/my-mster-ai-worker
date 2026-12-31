@@ -29,6 +29,7 @@ import LearningAiPanel from "@/components/LearningAiPanel";
 import AiCouncilPanel from "@/components/AiCouncilPanel";
 import MetaLearningAiPanel from "@/components/MetaLearningAiPanel";
 import IndependentValidationPanel from "@/components/IndependentValidationPanel";
+import PermanentKnowledgeBankPanel from "@/components/PermanentKnowledgeBankPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
@@ -432,6 +433,55 @@ const NEURAL_PATHS: Array<{
     dur: "4.2s",
     delay: "1.1s",
   },
+  // Permanent Knowledge Bank (Phase 12) glowing animated conduits connecting integrated modules
+  {
+    id: "p48",
+    d: "M 200 356 C 170 280, 175 215, 200 165",
+    stroke: "#fbbf24",
+    particleColor: "#34d399",
+    dur: "3.1s",
+    delay: "0.2s",
+  },
+  {
+    id: "p49",
+    d: "M 200 356 L 200 302",
+    stroke: "#22d3ee",
+    particleColor: "#fbbf24",
+    dur: "2.2s",
+    delay: "0.4s",
+  },
+  {
+    id: "p50",
+    d: "M 200 356 C 325 348, 395 278, 416 165",
+    stroke: "#34d399",
+    particleColor: "#fbbf24",
+    dur: "3.3s",
+    delay: "0.3s",
+  },
+  {
+    id: "p51",
+    d: "M 200 356 Q 248 332 276 274",
+    stroke: "#fbbf24",
+    particleColor: "#22d3ee",
+    dur: "2.7s",
+    delay: "0.6s",
+  },
+  {
+    id: "p52",
+    d: "M 200 356 C 65 342, 22 225, 48 92",
+    stroke: "#34d399",
+    particleColor: "#34d399",
+    dur: "4.0s",
+    delay: "0.5s",
+  },
+  {
+    id: "p53",
+    d: "M 200 356 C 28 285, 28 92, 200 42",
+    stroke: "#34d399",
+    particleColor: "#fbbf24",
+    dur: "4.5s",
+    delay: "0.85s",
+  },
 ];
 
 type ModuleSlotId =
@@ -444,7 +494,8 @@ type ModuleSlotId =
   | "LEARNING_AI"
   | "AI_COUNCIL"
   | "META_LEARNING_AI"
-  | "INDEPENDENT_VALIDATION_AI";
+  | "INDEPENDENT_VALIDATION_AI"
+  | "PERMANENT_KNOWLEDGE_BANK";
 
 interface CorticalNodeDef {
   cx: number;
@@ -454,7 +505,7 @@ interface CorticalNodeDef {
   label?: string;
   subLabel?: string;
   slotId?: ModuleSlotId;
-  labelPlacement?: "top" | "split-right";
+  labelPlacement?: "top" | "split-right" | "bottom";
 }
 
 const CORTICAL_NODES: CorticalNodeDef[] = [
@@ -484,6 +535,15 @@ const CORTICAL_NODES: CorticalNodeDef[] = [
     slotId: "INDEPENDENT_VALIDATION_AI",
     labelPlacement: "split-right",
   },
+  {
+    cx: 200,
+    cy: 356,
+    r: 7.2,
+    defaultColor: "#fbbf24",
+    label: "Permanent Knowledge Bank",
+    slotId: "PERMANENT_KNOWLEDGE_BANK",
+    labelPlacement: "bottom",
+  },
 ];
 
 const PHASE_BY_SLOT: Record<ModuleSlotId, string> = {
@@ -497,6 +557,7 @@ const PHASE_BY_SLOT: Record<ModuleSlotId, string> = {
   AI_COUNCIL: "PHASE 9",
   META_LEARNING_AI: "PHASE 10",
   INDEPENDENT_VALIDATION_AI: "PHASE 11",
+  PERMANENT_KNOWLEDGE_BANK: "PHASE 12",
 };
 
 interface ResolvedModuleVerification {
@@ -543,6 +604,44 @@ function resolveModuleVerificationStatus(
       color: "#fb7185",
       badgeClass: "bg-rose-500/20 text-rose-300 border border-rose-500/45",
       tone: "rose",
+    };
+  }
+
+  if (slotId === "PERMANENT_KNOWLEDGE_BANK") {
+    const kb = overview?.knowledgeBankSummary;
+    if (!kb) {
+      return {
+        svgStatus: overview?.databaseConnected ? "UNSYNCED" : "DISK/LKG",
+        cardBadge: `${overview?.databaseConnected ? "UNSYNCED" : "OFFLINE"} · PHASE 12`,
+        color: "#fbbf24",
+        badgeClass: "bg-amber-400/20 text-amber-300 border border-amber-400/45",
+        tone: "amber",
+      };
+    }
+    if (!kb.integrityPassed) {
+      return {
+        svgStatus: "CORRUPTION WARN",
+        cardBadge: "INTEGRITY WARN · PHASE 12",
+        color: "#fb7185",
+        badgeClass: "bg-rose-500/20 text-rose-300 border border-rose-500/45",
+        tone: "rose",
+      };
+    }
+    if (kb.persistenceBackend === "SUPABASE_AND_DISK") {
+      return {
+        svgStatus: `VERIFIED (${kb.verifiedCount}/${kb.totalEntries})`,
+        cardBadge: `PERSISTED ${kb.verifiedCount}/${kb.totalEntries} · v${kb.totalVersionsCount}`,
+        color: "#34d399",
+        badgeClass: "bg-emerald-500/20 text-emerald-300 border border-emerald-500/45",
+        tone: "emerald",
+      };
+    }
+    return {
+      svgStatus: `DISK LKG (${kb.verifiedCount}/${kb.totalEntries})`,
+      cardBadge: `DISK FALLBACK ${kb.verifiedCount}/${kb.totalEntries}`,
+      color: "#fbbf24",
+      badgeClass: "bg-amber-400/20 text-amber-300 border border-amber-400/45",
+      tone: "amber",
     };
   }
 
@@ -839,24 +938,35 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
               loading,
               errorText
             );
+            const kbStatus = resolveModuleVerificationStatus(
+              "PERMANENT_KNOWLEDGE_BANK",
+              overview,
+              loading,
+              errorText
+            );
             return (
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
                   Neural Architecture Topology
                 </span>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${valStatus.badgeClass}`}>
-                  Validation AI: {valStatus.svgStatus}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${valStatus.badgeClass}`}>
+                    Validation: {valStatus.svgStatus}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${kbStatus.badgeClass}`}>
+                    Knowledge Bank: {kbStatus.svgStatus}
+                  </span>
+                </div>
               </div>
             );
           })()}
 
           <div className="relative flex items-center justify-center py-1">
             <svg
-              viewBox="-24 0 518 344"
-              className="w-full max-w-[518px] h-auto select-none"
+              viewBox="-24 0 530 402"
+              className="w-full max-w-[530px] h-auto select-none"
               role="img"
-              aria-label="Animated digital neural brain network with Independent Validation AI node"
+              aria-label="Animated digital neural brain network with Independent Validation AI and Permanent Knowledge Bank nodes"
             >
               <defs>
                 <radialGradient id="brainCoreGlow" cx="50%" cy="50%" r="50%">
@@ -948,6 +1058,13 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
 
               {/* Animated Interconnected Neural Pathways & Moving Signal Particles */}
               {NEURAL_PATHS.map((np) => {
+                const isKnowledgeBankConduit =
+                  np.id === "p48" ||
+                  np.id === "p49" ||
+                  np.id === "p50" ||
+                  np.id === "p51" ||
+                  np.id === "p52" ||
+                  np.id === "p53";
                 const isValidationConduit =
                   np.id === "p39" ||
                   np.id === "p40" ||
@@ -959,6 +1076,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   np.id === "p46" ||
                   np.id === "p47";
                 const isActiveConduit =
+                  isKnowledgeBankConduit ||
                   isValidationConduit ||
                   np.id === "p9" ||
                   np.id === "p10" ||
@@ -996,8 +1114,23 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   loading,
                   errorText
                 ).color;
-                const conduitStroke = isValidationConduit ? valColor : np.stroke;
-                const conduitParticle = isValidationConduit ? valColor : np.particleColor;
+                const kbColor = resolveModuleVerificationStatus(
+                  "PERMANENT_KNOWLEDGE_BANK",
+                  overview,
+                  loading,
+                  errorText
+                ).color;
+                const conduitStroke = isKnowledgeBankConduit
+                  ? kbColor
+                  : isValidationConduit
+                  ? valColor
+                  : np.stroke;
+                const conduitParticle = isKnowledgeBankConduit
+                  ? kbColor
+                  : isValidationConduit
+                  ? valColor
+                  : np.particleColor;
+                const isHighlighted = isKnowledgeBankConduit || isValidationConduit;
                 return (
                   <g key={np.id}>
                     <path
@@ -1005,14 +1138,14 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                       d={np.d}
                       fill="none"
                       stroke={conduitStroke}
-                      strokeWidth={isValidationConduit ? "2.4" : isActiveConduit ? "2.1" : "1.35"}
-                      strokeOpacity={isValidationConduit ? "0.9" : isActiveConduit ? "0.8" : "0.42"}
-                      strokeDasharray={isValidationConduit ? "5 3" : undefined}
+                      strokeWidth={isHighlighted ? "2.4" : isActiveConduit ? "2.1" : "1.35"}
+                      strokeOpacity={isHighlighted ? "0.9" : isActiveConduit ? "0.8" : "0.42"}
+                      strokeDasharray={isHighlighted ? "5 3" : undefined}
                       strokeLinecap="round"
                       filter={isActiveConduit ? "url(#neonGlow)" : undefined}
                     />
                     <circle
-                      r={isValidationConduit ? "3.4" : isActiveConduit ? "3.1" : "2.6"}
+                      r={isHighlighted ? "3.4" : isActiveConduit ? "3.1" : "2.6"}
                       fill={conduitParticle}
                       filter="url(#neonGlow)"
                     >
@@ -1026,7 +1159,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                     </circle>
                     {isActiveConduit && (
                       <circle
-                        r={isValidationConduit ? "2.8" : "2.4"}
+                        r={isHighlighted ? "2.8" : "2.4"}
                         fill="#fbbf24"
                         filter="url(#neonGlow)"
                       >
@@ -1046,9 +1179,11 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                   : null;
                 const nodeColor = resolved ? resolved.color : node.defaultColor;
                 const isValNode = node.slotId === "INDEPENDENT_VALIDATION_AI";
+                const isKbNode = node.slotId === "PERMANENT_KNOWLEDGE_BANK";
+                const isRingNode = isValNode || isKbNode;
                 return (
                   <g key={`${node.cx}-${node.cy}-${idx}`}>
-                    {isValNode && (
+                    {isRingNode && (
                       <circle
                         cx={node.cx}
                         cy={node.cy}
@@ -1064,7 +1199,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                           type="rotate"
                           from={`0 ${node.cx} ${node.cy}`}
                           to={`360 ${node.cx} ${node.cy}`}
-                          dur="10s"
+                          dur={isKbNode ? "12s" : "10s"}
                           repeatCount="indefinite"
                         />
                       </circle>
@@ -1074,11 +1209,11 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                       cy={node.cy}
                       r={node.r + 4}
                       fill={nodeColor}
-                      fillOpacity={isValNode ? "0.24" : "0.16"}
+                      fillOpacity={isRingNode ? "0.24" : "0.16"}
                     >
                       <animate
                         attributeName="r"
-                        values={`${node.r + 2};${node.r + (isValNode ? 9 : 7)};${node.r + 2}`}
+                        values={`${node.r + 2};${node.r + (isRingNode ? 9 : 7)};${node.r + 2}`}
                         dur={`${2.6 + (idx % 4) * 0.5}s`}
                         repeatCount="indefinite"
                       />
@@ -1094,8 +1229,8 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                       cy={node.cy}
                       r={node.r}
                       fill={nodeColor}
-                      stroke={isValNode ? "#ffffff" : undefined}
-                      strokeWidth={isValNode ? "1" : undefined}
+                      stroke={isRingNode ? "#ffffff" : undefined}
+                      strokeWidth={isRingNode ? "1" : undefined}
                       filter="url(#neonGlow)"
                     />
                     {node.label && node.labelPlacement === "split-right" ? (
@@ -1126,6 +1261,33 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                           <text
                             x={node.cx}
                             y={node.cy + 24}
+                            textAnchor="middle"
+                            fill={nodeColor}
+                            fontSize="8.2"
+                            fontFamily="monospace"
+                            fontWeight="800"
+                          >
+                            {resolved.svgStatus}
+                          </text>
+                        )}
+                      </g>
+                    ) : node.label && node.labelPlacement === "bottom" ? (
+                      <g>
+                        <text
+                          x={node.cx}
+                          y={node.cy + 22}
+                          textAnchor="middle"
+                          fill="#f8fafc"
+                          fontSize="9.2"
+                          fontFamily="monospace"
+                          fontWeight="800"
+                        >
+                          {node.label}
+                        </text>
+                        {resolved && (
+                          <text
+                            x={node.cx}
+                            y={node.cy + 34}
                             textAnchor="middle"
                             fill={nodeColor}
                             fontSize="8.2"
@@ -1470,7 +1632,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             </h3>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            10 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI + AI Council + Meta-Learning AI + Independent Validation AI)
+            11 Active Read-Only Modules (Master Brain + Memory AI + Market Research AI + Critic AI + Strategy Research AI + Simulation AI + Learning AI + AI Council + Meta-Learning AI + Independent Validation AI + Permanent Knowledge Bank)
           </span>
         </div>
 
@@ -1570,6 +1732,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
       <IndependentValidationPanel
         selectedSymbol={selectedSymbol}
         initialReport={overview?.validationReport ?? null}
+      />
+
+      {/* PHASE 12: ADVANCED PERMANENT KNOWLEDGE BANK PANEL */}
+      <PermanentKnowledgeBankPanel
+        selectedSymbol={selectedSymbol}
+        initialReport={overview?.knowledgeBankReport ?? null}
       />
     </section>
   );

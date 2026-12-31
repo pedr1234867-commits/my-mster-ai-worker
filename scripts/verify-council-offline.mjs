@@ -58,11 +58,11 @@ async function main() {
   });
   const modulesMod = loadTsModule("src/lib/masterBrainModules.ts");
 
-  // 1. Verify Phase 9 active and Phase 12 NOT started
+  // 1. Verify Phase 9 active and Phase 13 NOT started
   const councilSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => s.id === "AI_COUNCIL");
-  const phase12Slot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => /phase\s*12/i.test(s.phaseTarget));
+  const phase13Slot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => /phase\s*13/i.test(s.phaseTarget));
   assert.strictEqual(councilSlot.status, "ACTIVE_READ_ONLY");
-  assert.strictEqual(phase12Slot, undefined, "Phase 12 must NOT be started");
+  assert.strictEqual(phase13Slot, undefined, "Phase 13 must NOT be started");
 
   // 2. Run Offline Synthetic Only deliberation (runs Simulation + Learning + 5 unseen scenarios)
   const offlineReport = await councilMod.runAiCouncilDeliberation({
@@ -93,7 +93,7 @@ async function main() {
       {
         ok: true,
         phase9Status: councilSlot.status,
-        phase12Started: Boolean(phase12Slot),
+        phase13Started: Boolean(phase13Slot),
         supabaseCallsInOfflineTests: supabaseCallsCount,
         offlineOnlyDeliberation: {
           verdict: offlineReport.consensus.verdict,

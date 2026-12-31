@@ -61,13 +61,13 @@ async function main() {
     "@/lib/cognitiveMemory": supabaseFailStub,
   });
 
-  // 1. Verify Phase 10 active & Phase 12 NOT started
+  // 1. Verify Phase 10 active & Phase 13 NOT started
   const metaSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => s.id === "META_LEARNING_AI");
-  assert.strictEqual(modulesMod.MASTER_BRAIN_MODULE_SLOTS.length, 10);
+  assert.strictEqual(modulesMod.MASTER_BRAIN_MODULE_SLOTS.length, 11);
   assert.strictEqual(metaSlot.status, "ACTIVE_READ_ONLY");
   assert.ok(
-    !modulesMod.MASTER_BRAIN_MODULE_SLOTS.some((s) => /phase\s*12/i.test(s.phaseTarget)),
-    "Phase 12 must NOT be started"
+    !modulesMod.MASTER_BRAIN_MODULE_SLOTS.some((s) => /phase\s*13/i.test(s.phaseTarget)),
+    "Phase 13 must NOT be started"
   );
 
   // 2. Run Offline Synthetic Only audit (0 Supabase calls)
@@ -299,7 +299,7 @@ async function main() {
         ok: true,
         phase10Status: metaSlot.status,
         totalSlotsCount: modulesMod.MASTER_BRAIN_MODULE_SLOTS.length,
-        phase12Started: false,
+        phase13Started: false,
         supabaseCallsInOfflineTests: supabaseCallsCount,
         offlineOnlyAudit: {
           evaluatedModules: offlineAudit.overallMetaAssessment.evaluatedModulesCount,

@@ -102,6 +102,8 @@ interface BackupPayload {
   ai_memory_experiences: Record<string, unknown>[];
   ai_memory_long_term: Record<string, unknown>[];
   ai_memory_short_term: Record<string, unknown>[];
+  ai_knowledge_bank_entries?: Record<string, unknown>[];
+  ai_knowledge_bank_versions?: Record<string, unknown>[];
 }
 
 interface StoredLocalBackupFile {
@@ -602,6 +604,8 @@ export async function createRecoverableMemoryBackup(
     expRes,
     ltRes,
     stRes,
+    kbEntriesRes,
+    kbVersionsRes,
   ] = await Promise.all([
     sb.from("worker_control").select("*"),
     sb.from("trade_history").select("*").order("closed_at", { ascending: true }).limit(2000),
@@ -613,6 +617,8 @@ export async function createRecoverableMemoryBackup(
     sb.from("ai_memory_experiences").select("*").order("closed_at", { ascending: true }).limit(2000),
     sb.from("ai_memory_long_term").select("*").order("created_at", { ascending: true }).limit(2000),
     sb.from("ai_memory_short_term").select("*").order("created_at", { ascending: true }).limit(1000),
+    sb.from("ai_knowledge_bank_entries").select("*").order("created_at", { ascending: true }).limit(2000),
+    sb.from("ai_knowledge_bank_versions").select("*").order("created_at", { ascending: true }).limit(4000),
   ]);
 
   if (tradeRes.error) {
@@ -621,7 +627,7 @@ export async function createRecoverableMemoryBackup(
 
   const payload: BackupPayload = {
     captured_at: nowIso,
-    schema_version: "phase1_v1",
+    schema_version: "phase12_v1",
     source_environment: "EXNESS_DEMO_VAULT",
     worker_control: (ctrlRes.data || []) as Record<string, unknown>[],
     trade_history: (tradeRes.data || []) as Record<string, unknown>[],
@@ -633,6 +639,8 @@ export async function createRecoverableMemoryBackup(
     ai_memory_experiences: (expRes.data || []) as Record<string, unknown>[],
     ai_memory_long_term: (ltRes.data || []) as Record<string, unknown>[],
     ai_memory_short_term: (stRes.data || []) as Record<string, unknown>[],
+    ai_knowledge_bank_entries: (!kbEntriesRes.error && kbEntriesRes.data ? kbEntriesRes.data : []) as Record<string, unknown>[],
+    ai_knowledge_bank_versions: (!kbVersionsRes.error && kbVersionsRes.data ? kbVersionsRes.data : []) as Record<string, unknown>[],
   };
 
   const counts: Record<string, number> = {
@@ -646,6 +654,8 @@ export async function createRecoverableMemoryBackup(
     ai_memory_experiences: payload.ai_memory_experiences.length,
     ai_memory_long_term: payload.ai_memory_long_term.length,
     ai_memory_short_term: payload.ai_memory_short_term.length,
+    ai_knowledge_bank_entries: payload.ai_knowledge_bank_entries?.length ?? 0,
+    ai_knowledge_bank_versions: payload.ai_knowledge_bank_versions?.length ?? 0,
   };
 
   const checksum = computeSha256(payload);
@@ -855,12 +865,13 @@ export async function recoverMissingFromBackup(
   }
 
   const { meta, payload } = loaded;
-  const [liveTradesRes, liveLessonsRes, liveExpRes, liveLtRes, liveStRes] = await Promise.all([
+  const [liveTradesRes, liveLessonsRes, liveExpRes, liveLtRes, liveStRes, liveKbRes] = await Promise.all([
     sb.from("trade_history").select("ticket").limit(2000),
     sb.from("mk_mentality_lessons").select("trade_id").limit(2000),
     sb.from("ai_memory_experiences").select("trade_ticket").limit(2000),
     sb.from("ai_memory_long_term").select("memory_key").limit(2000),
     sb.from("ai_memory_short_term").select("memory_key").limit(1000),
+    sb.from("ai_knowledge_bank_entries").select("knowledge_key").limit(2000),
   ]);
 
   const liveTradeTickets = new Set((liveTradesRes.data || []).map((r) => Number(r.ticket)));
@@ -868,6 +879,7 @@ export async function recoverMissingFromBackup(
   const liveExpTickets = new Set((liveExpRes.data || []).map((r) => Number(r.trade_ticket)));
   const liveLtKeys = new Set((liveLtRes.data || []).map((r) => String(r.memory_key)));
   const liveStKeys = new Set((liveStRes.data || []).map((r) => String(r.memory_key)));
+  const liveKbKeys = new Set((!liveKbRes.error && liveKbRes.data ? liveKbRes.data : []).map((r) => String(r.knowledge_key)));
 
   const missingTrades = (payload.trade_history || []).filter(
     (r) => !liveTradeTickets.has(Number(r.ticket))
@@ -884,6 +896,9 @@ export async function recoverMissingFromBackup(
   const missingSt = (payload.ai_memory_short_term || []).filter(
     (r) => !liveStKeys.has(String(r.memory_key))
   );
+  const missingKb = (payload.ai_knowledge_bank_entries || []).filter(
+    (r) => !liveKbKeys.has(String(r.knowledge_key))
+  );
 
   const missingCounts = {
     trade_history: missingTrades.length,
@@ -891,6 +906,7 @@ export async function recoverMissingFromBackup(
     ai_memory_experiences: missingExps.length,
     ai_memory_long_term: missingLt.length,
     ai_memory_short_term: missingSt.length,
+    ai_knowledge_bank_entries: missingKb.length,
   };
 
   if (dryRun) {
@@ -906,10 +922,11 @@ export async function recoverMissingFromBackup(
         ai_memory_experiences: 0,
         ai_memory_long_term: 0,
         ai_memory_short_term: 0,
+        ai_knowledge_bank_entries: 0,
       },
       detail:
         totalMissing === 0
-          ? `Dry-run complete: all ${payload.trade_history.length} trades and permanent AI memory records in "${meta.backup_label}" are already intact in live Supabase (0 missing).`
+          ? `Dry-run complete: all ${payload.trade_history.length} trades and permanent AI memory & knowledge bank records in "${meta.backup_label}" are already intact in live Supabase (0 missing).`
           : `Dry-run detected ${totalMissing} missing record(s) recoverable non-destructively from "${meta.backup_label}".`,
     };
   }
@@ -927,6 +944,7 @@ export async function recoverMissingFromBackup(
     ai_memory_experiences: 0,
     ai_memory_long_term: 0,
     ai_memory_short_term: 0,
+    ai_knowledge_bank_entries: 0,
   };
 
   if (missingTrades.length > 0) {
@@ -958,6 +976,12 @@ export async function recoverMissingFromBackup(
       .from("ai_memory_short_term")
       .upsert(missingSt, { onConflict: "memory_key", ignoreDuplicates: true });
     if (!res.error) restoredCounts.ai_memory_short_term = missingSt.length;
+  }
+  if (missingKb.length > 0) {
+    const res = await sb
+      .from("ai_knowledge_bank_entries")
+      .upsert(missingKb, { onConflict: "knowledge_key", ignoreDuplicates: true });
+    if (!res.error) restoredCounts.ai_knowledge_bank_entries = missingKb.length;
   }
 
   return {

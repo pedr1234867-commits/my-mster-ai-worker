@@ -12,6 +12,7 @@ import { runLearningAiResearch } from "@/lib/learningAi";
 import { runAiCouncilDeliberation } from "@/lib/aiCouncil";
 import { runMetaLearningAiAudit } from "@/lib/metaLearningAi";
 import { runIndependentValidationAi } from "@/lib/independentValidationAi";
+import { runPermanentKnowledgeBank } from "@/lib/permanentKnowledgeBank";
 import { MASTER_BRAIN_MODULE_SLOTS } from "@/lib/masterBrainModules";
 import {
   invalidateCachePrefixes,
@@ -30,6 +31,7 @@ import type {
   MemoryAiResearchReport,
   MemoryRetrievalResult,
   MetaLearningAiReport,
+  PermanentKnowledgeBankReport,
   SimulationAiReport,
   StrategyResearchReport,
 } from "@/types/system";
@@ -831,6 +833,85 @@ export async function getMasterBrainOverview(
       }
       const validationReport = valRes.value;
 
+      const fallbackKnowledgeBankReport: PermanentKnowledgeBankReport = {
+        generatedAt: new Date().toISOString(),
+        retrievalLatencyMs: 0,
+        mode: "READ_ONLY_EDUCATIONAL_KNOWLEDGE_BANK",
+        persistenceBackend: "OFFLINE_MEMORY",
+        supabaseWriteMode: "OFFLINE",
+        databaseConnected: health.databaseConnected,
+        demoModeLocked: true,
+        autoActivationBlocked: true,
+        selfModificationBlocked: true,
+        nonActionableGuardrailPassed: true,
+        query: { symbol: symbolFilter, limit: 80 },
+        counts: {
+          totalEntries: 0,
+          verifiedKnowledge: 0,
+          unverifiedHypotheses: 0,
+          rejectedFindings: 0,
+          outdatedInformation: 0,
+          totalVersionRecords: 0,
+          byCategory: {
+            VERIFIED_LESSON: 0,
+            DEMO_EXPERIENCE: 0,
+            VALIDATED_RESEARCH: 0,
+            UNVERIFIED_HYPOTHESIS: 0,
+            REJECTED_FINDING: 0,
+            OUTDATED_KNOWLEDGE: 0,
+          },
+        },
+        integratedModules: [],
+        syncGuardrails: {
+          createdCount: 0,
+          updatedCount: 0,
+          unchangedDeduplicatedCount: 0,
+          duplicatesBlockedCount: 0,
+          fabricationsBlockedCount: 0,
+          overwriteAttemptsBlockedCount: 0,
+          corruptedRecordsQuarantinedCount: 0,
+          blockedReasons: [],
+        },
+        integrityAudit: {
+          allChecksumsVerified: true,
+          verifiedCount: 0,
+          corruptedCount: 0,
+          antiDeleteTriggersProtected: true,
+          backupCompatible: true,
+          lastDiskCheckpointAt: null,
+          notes: ["Permanent Knowledge Bank temporarily isolated."],
+        },
+        entries: [],
+        recentVersionHistory: [],
+      };
+
+      const kbRes = await runIsolatedModule(
+        "PERMANENT_KNOWLEDGE_BANK",
+        8_000,
+        () =>
+          runPermanentKnowledgeBank(
+            { symbol: symbolFilter, limit: 80 },
+            {
+              health,
+              rawMemory: allMemory,
+              memoryAiReport: memRes.ok ? memoryAiReport : null,
+              learningReport: learnRes.ok ? learningReport : null,
+              metaLearningReport: metaRes.ok ? metaLearningReport : null,
+              councilReport: councilRes.ok ? councilReport : null,
+              validationReport: valRes.ok ? validationReport : null,
+            },
+            forceRefresh
+          ),
+        fallbackKnowledgeBankReport
+      );
+      if (!kbRes.ok && kbRes.error) {
+        degradedModules.push({
+          module: "PERMANENT_KNOWLEDGE_BANK",
+          error: kbRes.error,
+        });
+      }
+      const knowledgeBankReport = kbRes.value;
+
   // Compute genuine per-symbol breakdown directly from stored experiences
   const bySymbol = new Map<
     string,
@@ -1070,6 +1151,25 @@ export async function getMasterBrainOverview(
       retrievalLatencyMs: validationReport.retrievalLatencyMs,
     },
     validationReport,
+    knowledgeBankSummary: {
+      status: "ACTIVE_READ_ONLY",
+      persistenceBackend: knowledgeBankReport.persistenceBackend,
+      totalEntries: knowledgeBankReport.counts.totalEntries,
+      verifiedCount: knowledgeBankReport.counts.verifiedKnowledge,
+      unverifiedHypothesesCount: knowledgeBankReport.counts.unverifiedHypotheses,
+      rejectedFindingsCount: knowledgeBankReport.counts.rejectedFindings,
+      outdatedInfoCount: knowledgeBankReport.counts.outdatedInformation,
+      totalVersionsCount: knowledgeBankReport.counts.totalVersionRecords,
+      integrityPassed: knowledgeBankReport.integrityAudit.allChecksumsVerified,
+      duplicatesBlocked: knowledgeBankReport.syncGuardrails.duplicatesBlockedCount,
+      fabricationsBlocked: knowledgeBankReport.syncGuardrails.fabricationsBlockedCount,
+      overwriteAttemptsBlocked:
+        knowledgeBankReport.syncGuardrails.overwriteAttemptsBlockedCount,
+      demoModeLocked: true,
+      autoActivationBlocked: true,
+      retrievalLatencyMs: knowledgeBankReport.retrievalLatencyMs,
+    },
+    knowledgeBankReport,
   };
     }
   );

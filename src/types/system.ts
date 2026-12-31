@@ -637,7 +637,8 @@ export type MasterBrainUpcomingAgentId =
   | "LEARNING_AI"
   | "AI_COUNCIL"
   | "META_LEARNING_AI"
-  | "INDEPENDENT_VALIDATION_AI";
+  | "INDEPENDENT_VALIDATION_AI"
+  | "PERMANENT_KNOWLEDGE_BANK";
 
 export interface MasterBrainModuleSlot {
   id: "MASTER_AI_BRAIN" | MasterBrainUpcomingAgentId;
@@ -837,6 +838,24 @@ export interface MasterBrainOverview {
     retrievalLatencyMs: number;
   };
   validationReport?: IndependentValidationAiReport;
+  knowledgeBankSummary?: {
+    status: "ACTIVE_READ_ONLY";
+    persistenceBackend: "SUPABASE_AND_DISK" | "DISK_FALLBACK" | "OFFLINE_MEMORY";
+    totalEntries: number;
+    verifiedCount: number;
+    unverifiedHypothesesCount: number;
+    rejectedFindingsCount: number;
+    outdatedInfoCount: number;
+    totalVersionsCount: number;
+    integrityPassed: boolean;
+    duplicatesBlocked: number;
+    fabricationsBlocked: number;
+    overwriteAttemptsBlocked: number;
+    demoModeLocked: true;
+    autoActivationBlocked: true;
+    retrievalLatencyMs: number;
+  };
+  knowledgeBankReport?: PermanentKnowledgeBankReport;
 }
 
 // ============================================================================
@@ -2372,6 +2391,152 @@ export interface IndependentValidationAiReport {
     uncertainHypothesesCount: number;
     policyNote: string;
   };
+}
+
+// ============================================================================
+// PHASE 12 — ADVANCED PERMANENT KNOWLEDGE BANK
+// ============================================================================
+
+export type KnowledgeVerificationTier =
+  | "VERIFIED_KNOWLEDGE"
+  | "UNVERIFIED_HYPOTHESIS"
+  | "REJECTED_FINDING"
+  | "OUTDATED_INFORMATION";
+
+export type KnowledgeCategory =
+  | "VERIFIED_LESSON"
+  | "DEMO_EXPERIENCE"
+  | "VALIDATED_RESEARCH"
+  | "UNVERIFIED_HYPOTHESIS"
+  | "REJECTED_FINDING"
+  | "OUTDATED_KNOWLEDGE";
+
+export type KnowledgeSourceModule =
+  | "MEMORY_AI"
+  | "LEARNING_AI"
+  | "META_LEARNING_AI"
+  | "AI_COUNCIL"
+  | "INDEPENDENT_VALIDATION_AI";
+
+export type KnowledgeVersionChangeType =
+  | "CREATED"
+  | "UPDATED"
+  | "TIER_PROMOTED"
+  | "TIER_DEMOTED"
+  | "MARKED_OUTDATED"
+  | "REJECTED";
+
+export interface KnowledgeEvidenceReference {
+  refType:
+    | "TRADE_TICKET"
+    | "MK_LESSON"
+    | "LONG_TERM_MEMORY"
+    | "VALIDATION_AUDIT"
+    | "COUNCIL_DELIBERATION"
+    | "META_AUDIT"
+    | "LEARNING_PROPOSAL";
+  refId: string;
+  label: string;
+  verifiedAgainstCorpus: boolean;
+}
+
+export interface KnowledgeVersionRecord {
+  versionNumber: number;
+  knowledgeKey: string;
+  verificationTier: KnowledgeVerificationTier;
+  confidenceScore: number;
+  changeType: KnowledgeVersionChangeType;
+  changeReason: string;
+  changedBy: string;
+  previousSha256: string | null;
+  newSha256: string;
+  createdAt: string;
+}
+
+export interface KnowledgeBankEntry {
+  id: string;
+  knowledgeKey: string;
+  contentSha256: string;
+  category: KnowledgeCategory;
+  verificationTier: KnowledgeVerificationTier;
+  title: string;
+  summary: string;
+  symbol: string | null;
+  sourceModules: KnowledgeSourceModule[];
+  evidenceReferences: KnowledgeEvidenceReference[];
+  confidenceScore: number;
+  currentVersion: number;
+  limitations: string;
+  isArchived: boolean;
+  demoOnlyLocked: true;
+  autoActivationBlocked: true;
+  integrityVerified: boolean;
+  firstRecordedAt: string;
+  lastVerifiedAt: string;
+  updatedAt: string;
+  versionHistory: KnowledgeVersionRecord[];
+}
+
+export interface KnowledgeBankSyncStats {
+  createdCount: number;
+  updatedCount: number;
+  unchangedDeduplicatedCount: number;
+  duplicatesBlockedCount: number;
+  fabricationsBlockedCount: number;
+  overwriteAttemptsBlockedCount: number;
+  corruptedRecordsQuarantinedCount: number;
+  blockedReasons: string[];
+}
+
+export interface PermanentKnowledgeBankQuery {
+  tier?: KnowledgeVerificationTier | "ALL";
+  category?: KnowledgeCategory | "ALL";
+  symbol?: string;
+  search?: string;
+  mode?: "LIVE_PERSISTENT" | "OFFLINE_ONLY";
+  limit?: number;
+}
+
+export interface PermanentKnowledgeBankReport {
+  generatedAt: string;
+  retrievalLatencyMs: number;
+  mode: "READ_ONLY_EDUCATIONAL_KNOWLEDGE_BANK";
+  persistenceBackend: "SUPABASE_AND_DISK" | "DISK_FALLBACK" | "OFFLINE_MEMORY";
+  supabaseWriteMode: "SERVICE_ROLE_FULL" | "READ_ONLY_ANON" | "OFFLINE";
+  databaseConnected: boolean;
+  demoModeLocked: true;
+  autoActivationBlocked: true;
+  selfModificationBlocked: true;
+  nonActionableGuardrailPassed: boolean;
+  query: PermanentKnowledgeBankQuery;
+  counts: {
+    totalEntries: number;
+    verifiedKnowledge: number;
+    unverifiedHypotheses: number;
+    rejectedFindings: number;
+    outdatedInformation: number;
+    totalVersionRecords: number;
+    byCategory: Record<KnowledgeCategory, number>;
+  };
+  integratedModules: Array<{
+    moduleId: KnowledgeSourceModule;
+    moduleName: string;
+    integrated: boolean;
+    contributedEntriesCount: number;
+    statusNote: string;
+  }>;
+  syncGuardrails: KnowledgeBankSyncStats;
+  integrityAudit: {
+    allChecksumsVerified: boolean;
+    verifiedCount: number;
+    corruptedCount: number;
+    antiDeleteTriggersProtected: boolean;
+    backupCompatible: boolean;
+    lastDiskCheckpointAt: string | null;
+    notes: string[];
+  };
+  entries: KnowledgeBankEntry[];
+  recentVersionHistory: KnowledgeVersionRecord[];
 }
 
 

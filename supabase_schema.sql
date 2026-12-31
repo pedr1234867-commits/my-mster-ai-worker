@@ -437,6 +437,74 @@ SELECT
     TRUE AS is_open
 FROM public.open_positions;
 
+-- ----------------------------------------------------------------------------
+-- 15. PHASE 12 — PERMANENT KNOWLEDGE BANK (Idempotent, Non-Destructive)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.ai_knowledge_bank_entries (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    knowledge_key TEXT UNIQUE NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    category TEXT NOT NULL
+        CHECK (category IN (
+            'VERIFIED_LESSON',
+            'DEMO_EXPERIENCE',
+            'VALIDATED_RESEARCH',
+            'UNVERIFIED_HYPOTHESIS',
+            'REJECTED_FINDING',
+            'OUTDATED_KNOWLEDGE'
+        )),
+    verification_tier TEXT NOT NULL
+        CHECK (verification_tier IN (
+            'VERIFIED_KNOWLEDGE',
+            'UNVERIFIED_HYPOTHESIS',
+            'REJECTED_FINDING',
+            'OUTDATED_INFORMATION'
+        )),
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    symbol TEXT,
+    source_modules JSONB NOT NULL DEFAULT '[]'::jsonb,
+    evidence_references JSONB NOT NULL DEFAULT '[]'::jsonb,
+    confidence_score NUMERIC(5,2) NOT NULL DEFAULT 0.00,
+    current_version INTEGER NOT NULL DEFAULT 1,
+    limitations TEXT NOT NULL DEFAULT '',
+    is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+    demo_only_locked BOOLEAN NOT NULL DEFAULT TRUE,
+    auto_activation_blocked BOOLEAN NOT NULL DEFAULT TRUE,
+    first_recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.ai_knowledge_bank_versions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entry_id UUID NOT NULL REFERENCES public.ai_knowledge_bank_entries(id) ON DELETE RESTRICT,
+    knowledge_key TEXT NOT NULL,
+    version_number INTEGER NOT NULL,
+    verification_tier TEXT NOT NULL,
+    confidence_score NUMERIC(5,2) NOT NULL,
+    change_type TEXT NOT NULL
+        CHECK (change_type IN (
+            'CREATED',
+            'UPDATED',
+            'TIER_PROMOTED',
+            'TIER_DEMOTED',
+            'MARKED_OUTDATED',
+            'REJECTED'
+        )),
+    change_reason TEXT NOT NULL,
+    changed_by TEXT NOT NULL DEFAULT 'PERMANENT_KNOWLEDGE_BANK',
+    previous_sha256 TEXT,
+    new_sha256 TEXT NOT NULL,
+    snapshot_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_ai_kb_entry_version UNIQUE (entry_id, version_number)
+);
+
+ALTER TABLE public.ai_knowledge_bank_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_knowledge_bank_versions ENABLE ROW LEVEL SECURITY;
+
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL PRIVILEGES ON TABLES TO service_role;

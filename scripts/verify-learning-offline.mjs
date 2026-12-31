@@ -58,11 +58,11 @@ async function main() {
   });
   const modulesMod = loadTsModule("src/lib/masterBrainModules.ts");
 
-  // 1. Verify Phase 8 active & Phase 12 NOT started
+  // 1. Verify Phase 8 active & Phase 13 NOT started
   const learningSlot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => s.id === "LEARNING_AI");
-  const phase12Slot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => /phase\s*12/i.test(s.phaseTarget));
+  const phase13Slot = modulesMod.MASTER_BRAIN_MODULE_SLOTS.find((s) => /phase\s*13/i.test(s.phaseTarget));
   assert.strictEqual(learningSlot.status, "ACTIVE_READ_ONLY");
-  assert.strictEqual(phase12Slot, undefined, "Phase 12 must NOT be started");
+  assert.strictEqual(phase13Slot, undefined, "Phase 13 must NOT be started");
 
   // 2. Offline Synthetic Only test (zero Supabase calls)
   const offlineReport = await learningMod.runLearningAiResearch({
@@ -392,7 +392,7 @@ async function main() {
       {
         ok: true,
         phase8Status: learningSlot.status,
-        phase12Started: Boolean(phase12Slot),
+        phase13Started: Boolean(phase13Slot),
         supabaseCallsInOfflineTests: supabaseCallsCount,
         offlineUnseenSyntheticPassed: `${offlineReport.unseenSyntheticTests.filter((t) => t.passed).length}/${offlineReport.unseenSyntheticTests.length}`,
         integratedFindings: {

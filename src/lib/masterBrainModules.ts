@@ -109,4 +109,15 @@ export const MASTER_BRAIN_MODULE_SLOTS: MasterBrainModuleSlot[] = [
       "GET /api/brain/validation -> runIndependentValidationAi()",
     accentColor: "emerald",
   },
+  {
+    id: "PERMANENT_KNOWLEDGE_BANK",
+    name: "Permanent Knowledge Bank",
+    phaseTarget: "Phase 12 (Active)",
+    status: "ACTIVE_READ_ONLY",
+    purpose:
+      "Persistent, versioned, SHA-256 integrity-checked educational knowledge repository integrating Memory AI, Learning AI, Meta-Learning AI, AI Council, and Independent Validation AI while strictly separating VERIFIED_KNOWLEDGE, UNVERIFIED_HYPOTHESIS, REJECTED_FINDING, and OUTDATED_INFORMATION.",
+    integrationContract:
+      "GET/POST /api/brain/knowledge-bank -> runPermanentKnowledgeBank()",
+    accentColor: "gold",
+  },
 ];
