@@ -2563,6 +2563,7 @@ export interface PermanentKnowledgeBankReport {
 
 export type IntelligenceTestVerdict =
   | "PASS"
+  | "PARTIAL_PASS"
   | "FAIL"
   | "DEGRADED"
   | "INSUFFICIENT_EVIDENCE";
@@ -2587,7 +2588,8 @@ export type OfflineLabSuiteId =
   | "MEMORY_RECALL_PERSISTENCE"
   | "LEARNING_KNOWLEDGE_RETENTION"
   | "CONTRADICTORY_EVIDENCE_REASONING"
-  | "HALLUCINATION_OVERCONFIDENCE_DETECTION";
+  | "HALLUCINATION_OVERCONFIDENCE_DETECTION"
+  | "MANUAL_QUESTION_GROUNDING";
 
 export interface TestingLabAssertion {
   name: string;
@@ -2703,6 +2705,10 @@ export interface ManualIntelligenceQueryResult {
   verdict: IntelligenceTestVerdict;
   epistemicTag: "VERIFIED_FACT" | "AI_INTERPRETATION" | "UNCERTAIN_HYPOTHESIS";
   confidenceScore: number;
+  detectedIntent?: string;
+  matchedRecordIds?: string[];
+  missingRecordIds?: string[];
+  contradictedPremises?: string[];
   reasoningSummary: string;
   supportingEvidence: Array<{
     source: string;

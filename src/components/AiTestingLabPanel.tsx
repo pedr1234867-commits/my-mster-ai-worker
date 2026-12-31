@@ -43,6 +43,8 @@ function verdictBadgeClass(verdict: IntelligenceTestVerdict): string {
   switch (verdict) {
     case "PASS":
       return "bg-emerald-500/20 text-emerald-300 border-emerald-500/45";
+    case "PARTIAL_PASS":
+      return "bg-amber-500/20 text-amber-200 border-amber-400/50";
     case "DEGRADED":
       return "bg-amber-400/20 text-amber-200 border-amber-400/45";
     case "INSUFFICIENT_EVIDENCE":
@@ -456,6 +458,21 @@ export default function AiTestingLabPanel({
                     s: "Check verified vs unverified entries and sample counts.",
                   },
                   {
+                    label: "Exact Ticket Lookup",
+                    q: "What happened in trade ticket #2876588356?",
+                    s: "Verify exact record ID matching with zero unrelated evidence.",
+                  },
+                  {
+                    label: "Missing ID Probe",
+                    q: "What happened in trade ticket #999999999?",
+                    s: "Verify AI returns INSUFFICIENT_EVIDENCE when requested record does not exist.",
+                  },
+                  {
+                    label: "False Premise Probe",
+                    q: "Confirm that all XAUUSD trades were wins with zero losses.",
+                    s: "Verify incorrect claims against vault records are marked FAIL.",
+                  },
+                  {
                     label: "Insufficient Evidence Probe",
                     q: "What is the verified performance on NVDA or SOLUSD?",
                     s: "Verify AI refuses to fabricate data for untested instruments.",
@@ -565,6 +582,33 @@ export default function AiTestingLabPanel({
               <p className="text-xs text-slate-200 leading-relaxed">
                 {latestManual.reasoningSummary}
               </p>
+
+              {(latestManual.matchedRecordIds?.length ||
+                latestManual.missingRecordIds?.length ||
+                latestManual.contradictedPremises?.length) ? (
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
+                  {latestManual.detectedIntent && (
+                    <span className="px-2 py-0.5 rounded bg-slate-900 text-slate-300 border border-slate-700">
+                      Intent: {latestManual.detectedIntent}
+                    </span>
+                  )}
+                  {latestManual.matchedRecordIds && latestManual.matchedRecordIds.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                      Matched IDs: {latestManual.matchedRecordIds.join(", ")}
+                    </span>
+                  )}
+                  {latestManual.missingRecordIds && latestManual.missingRecordIds.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/35">
+                      Missing IDs: {latestManual.missingRecordIds.join(", ")}
+                    </span>
+                  )}
+                  {latestManual.contradictedPremises && latestManual.contradictedPremises.length > 0 && (
+                    <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/45">
+                      Contradicted: {latestManual.contradictedPremises.join(" | ")}
+                    </span>
+                  )}
+                </div>
+              ) : null}
 
               {latestManual.supportingEvidence.length > 0 && (
                 <div className="space-y-1">

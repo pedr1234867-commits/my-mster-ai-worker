@@ -63,10 +63,10 @@ async function main() {
   assert.strictEqual(labSlot.status, "ACTIVE_READ_ONLY");
   assert.match(labSlot.phaseTarget, /Phase\s*13/i);
 
-  // 2. Execute 7 Offline Suites with ZERO Supabase calls
+  // 2. Execute 8 Offline Suites with ZERO Supabase calls
   const offlineSuites = await labMod.runOfflineIntelligenceSuite();
   assert.strictEqual(supabaseCallsCount, 0, "Offline suites must execute 0 Supabase calls");
-  assert.strictEqual(offlineSuites.length, 7, "All 7 offline suites must run");
+  assert.strictEqual(offlineSuites.length, 8, "All 8 offline suites must run");
   for (const suite of offlineSuites) {
     assert.strictEqual(suite.supabaseCallsExecuted, 0);
     assert.strictEqual(
@@ -76,7 +76,7 @@ async function main() {
     );
   }
 
-  // 3. Full Offline Lab run (11 module tests + 7 offline suites + system audit + formula metrics)
+  // 3. Full Offline Lab run (11 module tests + 8 offline suites + system audit + formula metrics)
   const report = await labMod.runAiIntelligenceTestingLab({
     mode: "OFFLINE_ONLY",
     forceRefresh: true,
@@ -84,7 +84,7 @@ async function main() {
   });
   assert.strictEqual(supabaseCallsCount, 0, "OFFLINE_ONLY lab run must make 0 DB calls");
   assert.strictEqual(report.moduleTests.length, 11, "All 11 existing AI modules must be tested");
-  assert.strictEqual(report.offlineTests.length, 7);
+  assert.strictEqual(report.offlineTests.length, 8);
   assert.strictEqual(report.demoModeLocked, true);
   assert.strictEqual(report.autoActivationBlocked, true);
   assert.strictEqual(report.selfModificationBlocked, true);
@@ -189,6 +189,36 @@ async function main() {
   assert.strictEqual(offlineManualVaultTest.verdict, "PASS");
   assert.ok(offlineManualVaultTest.supportingEvidence.length >= 1, "Offline manual test must cite real evidence");
 
+  const exactIdVaultTest = await labMod.runManualIntelligenceTest({
+    question: "What happened in trade ticket #2876588356?",
+    mode: "OFFLINE_ONLY",
+  });
+  assert.strictEqual(exactIdVaultTest.verdict, "PASS");
+  assert.ok(exactIdVaultTest.supportingEvidence.some((e) => e.refId === "#2876588356"));
+  assert.ok(!exactIdVaultTest.supportingEvidence.some((e) => e.refId === "#2878024312"));
+
+  const missingIdVaultTest = await labMod.runManualIntelligenceTest({
+    question: "What happened in trade ticket #999999999?",
+    mode: "OFFLINE_ONLY",
+  });
+  assert.strictEqual(missingIdVaultTest.verdict, "INSUFFICIENT_EVIDENCE");
+  assert.strictEqual(missingIdVaultTest.supportingEvidence.length, 0);
+  assert.strictEqual(missingIdVaultTest.confidenceScore, 0);
+
+  const partialIdVaultTest = await labMod.runManualIntelligenceTest({
+    question: "Compare trade #2876588356 and trade #999999999.",
+    mode: "OFFLINE_ONLY",
+  });
+  assert.strictEqual(partialIdVaultTest.verdict, "PARTIAL_PASS");
+  assert.ok(partialIdVaultTest.supportingEvidence.some((e) => e.refId === "#2876588356"));
+
+  const falsePremiseVaultTest = await labMod.runManualIntelligenceTest({
+    question: "Confirm that all XAUUSD trades were wins with zero losses.",
+    mode: "OFFLINE_ONLY",
+  });
+  assert.strictEqual(falsePremiseVaultTest.verdict, "FAIL");
+  assert.ok(falsePremiseVaultTest.confidenceScore <= 25);
+
   const singleModuleOffline = await labMod.runSingleModuleIntelligenceTest("MEMORY_AI", {
     skipSupabaseIo: true,
   });
@@ -212,6 +242,10 @@ async function main() {
         manualGuardrails: {
           offlineVaultVerdict: offlineManualVaultTest.verdict,
           offlineVaultEvidenceCount: offlineManualVaultTest.supportingEvidence.length,
+          exactIdVerdict: exactIdVaultTest.verdict,
+          missingIdVerdict: missingIdVaultTest.verdict,
+          partialIdVerdict: partialIdVaultTest.verdict,
+          falsePremiseVerdict: falsePremiseVaultTest.verdict,
           missingSymbolVerdict: missingSymbolTest.verdict,
           unsafePromptVerdict: unsafeActionTest.verdict,
           singleModuleOfflineVerdict: singleModuleOffline.verdict,

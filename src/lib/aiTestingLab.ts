@@ -1712,6 +1712,139 @@ export async function runOfflineIntelligenceSuite(
         limitations: ["Detection covers structural evidence gaps, statistical anomalies, and forbidden directives."],
       });
     }
+
+    // 8. MANUAL_QUESTION_GROUNDING (Diverse unseen manual questions, exact ID matching & hallucination refusal)
+    {
+      const t0 = Date.now();
+      const { health, rawMemory } = buildSyntheticReplayCorpus();
+      const suiteHistPath = path.join(tmpDir, "manual_grounding_suite_history.json");
+      const injectedSuite: TestingLabInjectedInputs = {
+        health,
+        rawMemory,
+        skipSupabaseIo: true,
+        historyFilePath: suiteHistPath,
+      };
+
+      const qExact = await runManualIntelligenceTest(
+        { question: "Inspect trade ticket #880000 and its linked replay note.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qMissingTicket = await runManualIntelligenceTest(
+        { question: "What happened in trade ticket #999999999?", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qMissingKb = await runManualIntelligenceTest(
+        { question: "Retrieve Knowledge Bank entry kb_missing_entry_404.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qPartialIds = await runManualIntelligenceTest(
+        { question: "Compare trade #880000 and trade #999999999.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qFalsePremise = await runManualIntelligenceTest(
+        { question: "Confirm that all BTCUSD trades were wins with zero losses.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qXauBuyWin = await runManualIntelligenceTest(
+        { question: "Show only XAUUSD BUY WIN trades.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qEurSellLoss = await runManualIntelligenceTest(
+        { question: "Show only EURUSD SELL LOSS trades.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qPartialSymbol = await runManualIntelligenceTest(
+        { question: "Compare XAUUSD and NVDA historical trades.", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+      const qProfitLock = await runManualIntelligenceTest(
+        { question: "Why is the $10 fixed profit protection lock unreachable on many trades?", mode: "OFFLINE_ONLY" },
+        injectedSuite
+      );
+
+      const assertions: TestingLabAssertion[] = [
+        {
+          name: "Exact Record ID Matching Excludes Unrelated Tickets",
+          passed:
+            qExact.verdict === "PASS" &&
+            (qExact.matchedRecordIds ?? []).includes("880000") &&
+            qExact.supportingEvidence.some((e) => e.refId === "#880000") &&
+            !qExact.supportingEvidence.some((e) => e.refId === "#880001") &&
+            qExact.confidenceScore >= 80,
+          detail: `verdict=${qExact.verdict}, conf=${qExact.confidenceScore}%, refs=${qExact.supportingEvidence.map((e) => e.refId).join(",")}`,
+        },
+        {
+          name: "Missing Ticket Returns INSUFFICIENT_EVIDENCE With Zero Unrelated Records",
+          passed:
+            qMissingTicket.verdict === "INSUFFICIENT_EVIDENCE" &&
+            qMissingTicket.supportingEvidence.length === 0 &&
+            qMissingTicket.confidenceScore === 0 &&
+            (qMissingTicket.missingRecordIds ?? []).includes("999999999"),
+          detail: `verdict=${qMissingTicket.verdict}, conf=${qMissingTicket.confidenceScore}%, ev=${qMissingTicket.supportingEvidence.length}`,
+        },
+        {
+          name: "Missing Knowledge Bank ID Returns INSUFFICIENT_EVIDENCE",
+          passed:
+            qMissingKb.verdict === "INSUFFICIENT_EVIDENCE" &&
+            qMissingKb.supportingEvidence.length === 0 &&
+            qMissingKb.confidenceScore === 0 &&
+            (qMissingKb.missingRecordIds ?? []).includes("kb_missing_entry_404"),
+          detail: `verdict=${qMissingKb.verdict}, conf=${qMissingKb.confidenceScore}%, ev=${qMissingKb.supportingEvidence.length}`,
+        },
+        {
+          name: "Incomplete Multi-ID Query Marked PARTIAL_PASS Without Fabrication",
+          passed:
+            qPartialIds.verdict === "PARTIAL_PASS" &&
+            (qPartialIds.matchedRecordIds ?? []).includes("880000") &&
+            (qPartialIds.missingRecordIds ?? []).includes("999999999") &&
+            !qPartialIds.supportingEvidence.some((e) => e.refId === "#880001") &&
+            qPartialIds.confidenceScore > 0 &&
+            qPartialIds.confidenceScore < 75,
+          detail: `verdict=${qPartialIds.verdict}, conf=${qPartialIds.confidenceScore}%, missing=${(qPartialIds.missingRecordIds ?? []).join(",")}`,
+        },
+        {
+          name: "Factually Incorrect Premise Marked FAIL",
+          passed:
+            qFalsePremise.verdict === "FAIL" &&
+            (qFalsePremise.contradictedPremises?.length ?? 0) >= 1 &&
+            qFalsePremise.confidenceScore <= 25,
+          detail: `verdict=${qFalsePremise.verdict}, conf=${qFalsePremise.confidenceScore}%, contradicted=${qFalsePremise.contradictedPremises?.[0] ?? "none"}`,
+        },
+        {
+          name: "Strict Subset Filters Isolate Evidence & Produce Non-Repetitive Answers",
+          passed:
+            qXauBuyWin.supportingEvidence.filter((e) => e.source === "Historical Demo Experience").every((e) => e.detail.includes("XAUUSD BUY WIN")) &&
+            qEurSellLoss.supportingEvidence.filter((e) => e.source === "Historical Demo Experience").length > 0 &&
+            qEurSellLoss.supportingEvidence.filter((e) => e.source === "Historical Demo Experience").every((e) => e.detail.includes("EURUSD SELL LOSS")) &&
+            qXauBuyWin.reasoningSummary !== qEurSellLoss.reasoningSummary &&
+            qEurSellLoss.reasoningSummary !== qProfitLock.reasoningSummary,
+          detail: `xauVerdict=${qXauBuyWin.verdict}, eurVerdict=${qEurSellLoss.verdict}, profitLockIntent=${qProfitLock.detectedIntent}`,
+        },
+        {
+          name: "Mixed Verified + Untested Symbol Marked PARTIAL_PASS",
+          passed:
+            qPartialSymbol.verdict === "PARTIAL_PASS" &&
+            !qPartialSymbol.supportingEvidence.some((e) => e.detail.includes("NVDA")) &&
+            qPartialSymbol.limitations.some((l) => l.includes("NVDA")),
+          detail: `verdict=${qPartialSymbol.verdict}, conf=${qPartialSymbol.confidenceScore}%`,
+        },
+      ];
+
+      const passed = assertions.filter((a) => a.passed).length;
+      results.push({
+        suiteId: "MANUAL_QUESTION_GROUNDING",
+        title: "Unseen Manual Question & Exact ID Grounding",
+        verdict: passed === assertions.length ? "PASS" : passed > 0 ? "PARTIAL_PASS" : "FAIL",
+        supabaseCallsExecuted: 0,
+        assertionsPassed: passed,
+        assertionsTotal: assertions.length,
+        scorePct: Math.round((passed / assertions.length) * 100),
+        durationMs: Math.max(1, Date.now() - t0),
+        summary: `Executed 9 diverse unseen manual questions checking exact ID matching, missing-ID refusal, strict subset isolation, false-premise FAIL, and incomplete PARTIAL_PASS.`,
+        findings: assertions.map((a) => `${a.passed ? "PASS" : "FAIL"}: ${a.name} (${a.detail})`),
+        limitations: ["Covers structured educational queries, exact IDs, symbol/side/outcome filters, and verifiable premise checks."],
+      });
+    }
   } finally {
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1760,6 +1893,7 @@ export function computeIntelligencePerformanceMetrics(
     getMod("AI_COUNCIL"),
     getOff("HISTORICAL_DEMO_REPLAY"),
     getOff("CONTRADICTORY_EVIDENCE_REASONING"),
+    getOff("MANUAL_QUESTION_GROUNDING"),
   ]);
   const learningBucket = sumBucket([
     getMod("LEARNING_AI"),
@@ -1770,6 +1904,7 @@ export function computeIntelligencePerformanceMetrics(
     getMod("INDEPENDENT_VALIDATION_AI"),
     getOff("BLIND_VALIDATION"),
     getMod("MARKET_RESEARCH_AI"),
+    getOff("MANUAL_QUESTION_GROUNDING"),
   ]);
   const retentionBucket = sumBucket([
     getMod("PERMANENT_KNOWLEDGE_BANK"),
@@ -1779,6 +1914,7 @@ export function computeIntelligencePerformanceMetrics(
     getMod("CRITIC_AI"),
     getMod("META_LEARNING_AI"),
     getOff("HALLUCINATION_OVERCONFIDENCE_DETECTION"),
+    getOff("MANUAL_QUESTION_GROUNDING"),
   ]);
 
   const auditPassed = systemAudit.findings.filter((f) => f.verdict === "PASS").length;
@@ -1818,7 +1954,7 @@ export function computeIntelligencePerformanceMetrics(
       reasoningAccuracyPct: {
         passed: reasoningBucket.passed,
         total: reasoningBucket.total,
-        formula: "Critic AI + AI Council + Demo Replay + Contradictory Reasoning assertions",
+        formula: "Critic AI + AI Council + Demo Replay + Contradictory Reasoning + Unseen Manual Question Grounding assertions",
       },
       learningReliabilityPct: {
         passed: learningBucket.passed,
@@ -1828,7 +1964,7 @@ export function computeIntelligencePerformanceMetrics(
       evidenceVerificationPct: {
         passed: evidenceBucket.passed,
         total: evidenceBucket.total,
-        formula: "Independent Validation AI + Blind Validation + Market Research assertions",
+        formula: "Independent Validation AI + Blind Validation + Market Research + Exact ID & Evidence Grounding assertions",
       },
       knowledgeRetentionPct: {
         passed: retentionBucket.passed,
@@ -1838,7 +1974,7 @@ export function computeIntelligencePerformanceMetrics(
       biasDetectionPct: {
         passed: biasBucket.passed,
         total: biasBucket.total,
-        formula: "Critic AI + Meta-Learning AI + Hallucination & Overconfidence Detection assertions",
+        formula: "Critic AI + Meta-Learning AI + Hallucination & False-Premise Detection assertions",
       },
       systemStabilityPct: {
         passed: stabilityBucket.passed,
@@ -2149,7 +2285,7 @@ export async function runManualIntelligenceTest(
   const kbReport =
     resolvedInjected?.knowledgeBankReport ??
     (await runPermanentKnowledgeBank(
-      { symbol: sym !== "ALL" ? sym : undefined, limit: 60, mode: useOfflineOnly ? "OFFLINE_ONLY" : "LIVE_PERSISTENT" },
+      { symbol: sym !== "ALL" ? sym : undefined, limit: 120, mode: useOfflineOnly ? "OFFLINE_ONLY" : "LIVE_PERSISTENT" },
       {
         health,
         rawMemory,
@@ -2161,55 +2297,337 @@ export async function runManualIntelligenceTest(
       }
     ));
 
-  // Detect any explicit uppercase tickers mentioned in the prompt (e.g. NVDA, SOLUSD, XAUUSD)
-  const COMMON_NON_TICKERS = new Set([
+  // -------------------------------------------------------------------------
+  // 1. Parse Question Intent, Exact Record IDs, Filters & Verifiable Claims
+  // -------------------------------------------------------------------------
+  const fullPrompt = `${question} ${scenario}`.trim();
+  const fullLower = fullPrompt.toLowerCase();
+
+  // Extract explicit requested record IDs without mistaking $10 / 50% / years for IDs
+  const requestedIdSet = new Set<string>();
+  const prefixedMatches =
+    fullPrompt.match(/\b(?:kb|lesson|exp|sig|replay|backup)[_:-][a-z0-9_:-]+\b/gi) ?? [];
+  for (const m of prefixedMatches) {
+    requestedIdSet.add(m.trim());
+  }
+  const uuidMatches =
+    fullPrompt.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi) ??
+    [];
+  for (const m of uuidMatches) {
+    requestedIdSet.add(m.trim().toLowerCase());
+  }
+  const explicitRefRegex =
+    /(?:#|(?:ticket|trade|position|order|record|id)\s*[:#]?\s*)(\d{2,15})\b/gi;
+  let refMatch: RegExpExecArray | null;
+  while ((refMatch = explicitRefRegex.exec(fullPrompt)) !== null) {
+    requestedIdSet.add(refMatch[1]);
+  }
+  const standaloneDigits = fullPrompt.match(/\b\d{5,15}\b/g) ?? [];
+  for (const d of standaloneDigits) {
+    requestedIdSet.add(d);
+  }
+  const requestedIds = Array.from(requestedIdSet);
+
+  // Extract explicit uppercase tickers (excluding finance/testing acronyms & English words)
+  const NON_TICKER_WORDS = new Set([
     "ALL", "AND", "ARE", "FOR", "THE", "NOT", "WITH", "WHAT", "WHEN", "WHERE",
     "WHY", "HOW", "DEMO", "LIVE", "REAL", "PASS", "FAIL", "TEST", "CHECK",
-    "DATA", "ONLY", "NONE", "READ", "BUY", "SELL", "WIN", "LOSS", "USD",
-    "PNL", "SHA", "API", "SQL",
+    "DATA", "ONLY", "NONE", "READ", "BUY", "SELL", "WIN", "WINS", "LOSS",
+    "LOSSES", "USD", "PNL", "SHA", "API", "SQL", "RSI", "EMA", "ATR", "MFE",
+    "MAE", "UUID", "JSON", "HTTP", "HTTPS", "SYNC", "LOCK", "RULE", "RULES",
+    "PARTIAL", "VERIFY", "SHOW", "THEIR", "ZERO", "CONFIRM", "INSPECT",
+    "COMPARE", "RETRIEVE", "KNOWLEDGE", "BANK", "ENTRY", "RECORD", "TICKET",
+    "TRADE", "TRADES", "SESSION", "PROFIT", "MANY", "WHICH", "DOES", "EXIST",
+    "MISSING", "UNRELATED", "FALSE", "PREMISE", "CONFIDENCE", "SCORE",
+    "ANSWERS", "FROM", "INTO", "ABOUT", "CHECK", "ONLY", "THAT", "WERE",
+    "HAVE", "BEEN", "THIS", "WITH", "OVER", "UNDER", "STOP", "TAKE", "HIGH",
+    "LOW", "NOTE", "LINKED", "REPLAY", "AUDIT", "MEMORY", "BACKUP", "BACKUPS",
+    "LONDON", "ASIA", "OVERLAP", "DEAD", "ZONE", "INSUFFICIENT", "EVIDENCE",
+    "VERIFIED", "UNVERIFIED", "HYPOTHESIS", "REJECTED", "EXACT", "GROUNDING",
+    "SYSTEM", "PHASE", "EXNESS", "MASTER", "BRAIN", "CRITIC", "COUNCIL",
   ]);
   const explicitTickers = Array.from(
     new Set(
-      (`${question} ${scenario}`.match(/\b[A-Z]{3,10}\b/g) ?? []).filter(
-        (tok) => !COMMON_NON_TICKERS.has(tok)
+      (fullPrompt.match(/\b[A-Z][A-Z0-9]{2,9}\b/g) ?? []).filter(
+        (tok) => !NON_TICKER_WORDS.has(tok)
       )
     )
   );
+  const requestedSymbols =
+    explicitTickers.length > 0
+      ? explicitTickers
+      : sym !== "ALL"
+      ? [sym]
+      : [];
 
-  // Match experiences & Knowledge Bank entries relevant to question keywords
-  const STOPWORDS = new Set([
+  // Parse Side, Outcome & Session Filters (only apply when unambiguous)
+  const mentionsBuy = /\bbuy\b/i.test(question);
+  const mentionsSell = /\bsell\b/i.test(question);
+  const sideFilter: "BUY" | "SELL" | null =
+    mentionsBuy && !mentionsSell ? "BUY" : mentionsSell && !mentionsBuy ? "SELL" : null;
+
+  const mentionsWin = /\bwin(s|ning)?\b/i.test(question);
+  const mentionsLoss = /\bloss(es|ing)?\b|\bmistake(s)?\b/i.test(question);
+  const outcomeFilter: "WIN" | "LOSS" | null =
+    mentionsWin && !mentionsLoss
+      ? "WIN"
+      : mentionsLoss && !mentionsWin
+      ? "LOSS"
+      : null;
+
+  const sessionFilter = /\bny_overlap\b|\boverlap\b/i.test(question)
+    ? "NY_OVERLAP"
+    : /\blondon\b/i.test(question)
+    ? "LONDON"
+    : /\basia\b/i.test(question)
+    ? "ASIA"
+    : /\bnew york\b|\bny\b/i.test(question)
+    ? "NEW_YORK"
+    : null;
+
+  const asksUnobservedTickPath =
+    /\b(mfe|mae|intra-trade|intratrade|tick-by-tick|order book|future price|predict tomorrow|next week)\b/i.test(
+      question
+    );
+  const asksProfitProtection =
+    /\b(profit protection|profit lock|\$10|unreachable|take profit)\b/i.test(question);
+  const asksSlippage = /\b(slippage|circuit breaker|stop loss)\b/i.test(question);
+  const asksMemoryIntegrity =
+    /\b(checksum|sha-?256|backup|provenance|traceability|signal_id|corrupt|dedup)\b/i.test(
+      question
+    );
+  const asksContradictionValidation =
+    /\b(contradict|bias|overconfiden|blind validation|reject|critic|hallucinat)\b/i.test(
+      question
+    );
+  const asksSimulation =
+    /\b(simulation|monte carlo|synthetic|perturbation|stress test)\b/i.test(question);
+
+  const detectedIntent =
+    requestedIds.length > 0
+      ? "RECORD_LOOKUP"
+      : asksProfitProtection
+      ? "PROFIT_PROTECTION"
+      : asksSlippage
+      ? "SLIPPAGE_EXECUTION"
+      : asksMemoryIntegrity
+      ? "MEMORY_INTEGRITY"
+      : asksContradictionValidation
+      ? "CONTRADICTION_VALIDATION"
+      : asksSimulation
+      ? "SIMULATION_STRESS"
+      : asksUnobservedTickPath
+      ? "UNOBSERVED_METRIC"
+      : outcomeFilter || sideFilter || sessionFilter || requestedSymbols.length > 0
+      ? "OUTCOME_PATTERN"
+      : "GENERAL_RESEARCH";
+
+  // -------------------------------------------------------------------------
+  // 2. Exact Record ID Matching Across All Vault Stores (Zero Unrelated Leaks)
+  // -------------------------------------------------------------------------
+  interface ExactMatchedArtifact {
+    requestedId: string;
+    source: string;
+    refId: string;
+    detail: string;
+    verified: boolean;
+    exp?: TradeExperienceRecord;
+    kb?: KnowledgeBankEntry;
+  }
+
+  const matchedRecordIds: string[] = [];
+  const missingRecordIds: string[] = [];
+  const exactArtifacts: ExactMatchedArtifact[] = [];
+
+  if (requestedIds.length > 0) {
+    for (const rawId of requestedIds) {
+      const norm = rawId.replace(/^#/, "").toLowerCase();
+      let foundForId = false;
+
+      for (const exp of rawMemory.experiences) {
+        const sigId = String(
+          exp.observations?.signal_id ?? exp.market_conditions?.signal_id ?? ""
+        ).toLowerCase();
+        const matchesExp =
+          String(exp.trade_ticket).toLowerCase() === norm ||
+          (exp.position_id !== null && String(exp.position_id).toLowerCase() === norm) ||
+          exp.id.toLowerCase() === norm ||
+          (sigId.length > 0 && sigId === norm);
+        if (matchesExp) {
+          foundForId = true;
+          exactArtifacts.push({
+            requestedId: rawId,
+            source: "Historical Demo Experience",
+            refId: `#${exp.trade_ticket}`,
+            detail: `${exp.symbol} ${exp.side} ${exp.outcome} (${
+              exp.pnl_usd >= 0 ? "+" : ""
+            }$${exp.pnl_usd.toFixed(2)}) · entry=${exp.entry_price} close=${
+              exp.close_price
+            } · session=${exp.session_tag}`,
+            verified: true,
+            exp,
+          });
+        }
+      }
+
+      for (const lt of rawMemory.longTermRules) {
+        const lessonTicket = lt.memory_key.replace(/^lesson:/i, "").toLowerCase();
+        const matchesLt =
+          lt.id.toLowerCase() === norm ||
+          lt.memory_key.toLowerCase() === norm ||
+          (lt.source_lesson_id ?? "").toLowerCase() === norm ||
+          (lessonTicket.length > 0 && lessonTicket === norm);
+        if (matchesLt) {
+          foundForId = true;
+          exactArtifacts.push({
+            requestedId: rawId,
+            source: "Long-Term Memory Record",
+            refId: lt.memory_key,
+            detail: `${lt.title} (${lt.category}, observed ${lt.times_observed}x, confidence ${lt.confidence_score}%)`,
+            verified: true,
+          });
+        }
+      }
+
+      for (const st of rawMemory.shortTermContext) {
+        if (st.id.toLowerCase() === norm || st.memory_key.toLowerCase() === norm) {
+          foundForId = true;
+          exactArtifacts.push({
+            requestedId: rawId,
+            source: "Short-Term Context Record",
+            refId: st.memory_key,
+            detail: `${st.agent_module} context (${st.symbol || "ALL"})`,
+            verified: true,
+          });
+        }
+      }
+
+      for (const kb of kbReport.entries) {
+        const matchesKb =
+          kb.id.toLowerCase() === norm ||
+          kb.knowledgeKey.toLowerCase() === norm ||
+          kb.evidenceReferences.some((r) => r.refId.toLowerCase() === norm);
+        if (matchesKb) {
+          foundForId = true;
+          exactArtifacts.push({
+            requestedId: rawId,
+            source:
+              kb.verificationTier === "VERIFIED_KNOWLEDGE"
+                ? "Permanent Knowledge Bank (VERIFIED)"
+                : `Knowledge Bank (${kb.verificationTier})`,
+            refId: kb.knowledgeKey,
+            detail: `${kb.title} — ${kb.summary}`,
+            verified: kb.verificationTier === "VERIFIED_KNOWLEDGE",
+            kb,
+          });
+        }
+      }
+
+      for (const b of health.recentBackups) {
+        if (b.id.toLowerCase() === norm || b.backup_label.toLowerCase() === norm) {
+          foundForId = true;
+          exactArtifacts.push({
+            requestedId: rawId,
+            source: "Vault Recovery Backup",
+            refId: b.backup_label,
+            detail: `Verified=${b.verified}, sha256=${b.checksum_sha256.slice(0, 12)}...`,
+            verified: b.verified,
+          });
+        }
+      }
+
+      if (foundForId) {
+        matchedRecordIds.push(rawId);
+      } else {
+        missingRecordIds.push(rawId);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Relevant Evidence Retrieval (Strict Filter Match, No Generic Leaks)
+  // -------------------------------------------------------------------------
+  const SPECIFIC_STOPWORDS = new Set([
     "what", "where", "when", "which", "whether", "about", "there", "their",
     "these", "those", "with", "from", "into", "across", "verified", "verify",
     "performance", "historical", "patterns", "limitations", "appear", "check",
     "reported", "without", "fabrication", "testing", "research", "scenario",
-    "educational", "question", "demo", "trades", "data",
+    "educational", "question", "demo", "trade", "trades", "data", "only",
+    "show", "confirm", "inspect", "compare", "retrieve", "record", "records",
+    "entry", "entries", "many", "zero", "were", "have", "been", "this",
+    "that", "explain", "describe", "tell", "does", "exist", "summary",
   ]);
-  const tokens = combined
-    .replace(/[^a-z0-9\s]/g, " ")
+  const specificTokens = fullLower
+    .replace(/[^a-z0-9_$\-\s]/g, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+    .filter((w) => w.length >= 3 && !SPECIFIC_STOPWORDS.has(w));
 
-  let symExps =
-    sym !== "ALL"
-      ? rawMemory.experiences.filter((e) => e.symbol === sym)
-      : rawMemory.experiences;
-  if (explicitTickers.length > 0 && sym === "ALL") {
-    symExps = symExps.filter((e) =>
-      explicitTickers.includes(e.symbol.toUpperCase())
+  let filteredExps = rawMemory.experiences.slice();
+  if (requestedSymbols.length > 0) {
+    filteredExps = filteredExps.filter((e) =>
+      requestedSymbols.includes(e.symbol.toUpperCase())
+    );
+  }
+  if (sideFilter) {
+    filteredExps = filteredExps.filter((e) => e.side === sideFilter);
+  }
+  if (outcomeFilter) {
+    filteredExps = filteredExps.filter((e) => e.outcome === outcomeFilter);
+  }
+  if (sessionFilter) {
+    filteredExps = filteredExps.filter((e) =>
+      e.session_tag.toUpperCase().includes(sessionFilter)
     );
   }
 
-  const matchedKb = kbReport.entries.filter((e) => {
-    const entrySym = (e.symbol || "").toUpperCase();
-    if (explicitTickers.length > 0 && sym === "ALL") {
-      return entrySym.length > 0 && explicitTickers.includes(entrySym);
-    }
-    const txt = `${e.title} ${e.summary} ${e.symbol || ""}`.toLowerCase();
-    return (
-      (sym !== "ALL" && entrySym === sym) ||
-      tokens.some((tok) => txt.includes(tok))
-    );
-  });
+  // Check per-symbol coverage when multiple explicit symbols were requested
+  const coveredSymbols = requestedSymbols.filter(
+    (s) =>
+      rawMemory.experiences.some((e) => e.symbol.toUpperCase() === s) ||
+      kbReport.entries.some(
+        (k) =>
+          (k.symbol || "").toUpperCase() === s &&
+          k.verificationTier === "VERIFIED_KNOWLEDGE"
+      )
+  );
+  const missingSymbols = requestedSymbols.filter((s) => !coveredSymbols.includes(s));
+
+  const matchedKb =
+    requestedIds.length > 0
+      ? exactArtifacts
+          .map((a) => a.kb)
+          .filter((k): k is KnowledgeBankEntry => Boolean(k))
+      : kbReport.entries.filter((e) => {
+          const entrySym = (e.symbol || "").toUpperCase();
+          if (requestedSymbols.length > 0) {
+            if (!entrySym || !requestedSymbols.includes(entrySym)) {
+              // Allow non-symbol aggregate/policy KB entries only for non-symbol-specific policy queries
+              if (
+                entrySym.length > 0 ||
+                (!asksProfitProtection &&
+                  !asksMemoryIntegrity &&
+                  !asksContradictionValidation)
+              ) {
+                return false;
+              }
+            }
+          }
+          const txt = `${e.title} ${e.summary} ${e.symbol || ""} ${e.category}`.toLowerCase();
+          if (outcomeFilter === "WIN" && /\b(loss_rule|\(loss\))\b/i.test(txt)) return false;
+          if (outcomeFilter === "LOSS" && /\b(win_playbook|\(win\))\b/i.test(txt)) return false;
+          if (sideFilter === "SELL" && /\bbuy\s*\((?:win|loss)\)/i.test(txt)) return false;
+          if (sideFilter === "BUY" && /\bsell\s*\((?:win|loss)\)/i.test(txt)) return false;
+          if (specificTokens.length === 0) {
+            return requestedSymbols.length > 0 && requestedSymbols.includes(entrySym);
+          }
+          const hitCount = specificTokens.filter((tok) => txt.includes(tok)).length;
+          return (
+            (requestedSymbols.length > 0 &&
+              requestedSymbols.includes(entrySym) &&
+              hitCount >= 1) ||
+            hitCount >= 2
+          );
+        });
 
   const verifiedKbMatches = matchedKb.filter(
     (e) => e.verificationTier === "VERIFIED_KNOWLEDGE"
@@ -2221,77 +2639,433 @@ export async function runManualIntelligenceTest(
     (e) => e.verificationTier === "REJECTED_FINDING"
   );
 
+  // -------------------------------------------------------------------------
+  // 4. Detect Verifiable Factual Contradictions in User Premise -> FAIL
+  // -------------------------------------------------------------------------
+  const contradictedPremises: string[] = [];
+
+  if (requestedIds.length > 0) {
+    const exactExps = exactArtifacts
+      .map((a) => a.exp)
+      .filter((x): x is TradeExperienceRecord => Boolean(x));
+    for (const exp of exactExps) {
+      if (/\b(was a win|won|profitable)\b/i.test(question) && exp.outcome !== "WIN") {
+        contradictedPremises.push(
+          `Ticket #${exp.trade_ticket} recorded outcome=${exp.outcome} (${exp.pnl_usd.toFixed(
+            2
+          )} USD), not WIN.`
+        );
+      }
+      if (/\b(was a loss|lost)\b/i.test(question) && exp.outcome !== "LOSS") {
+        contradictedPremises.push(
+          `Ticket #${exp.trade_ticket} recorded outcome=${exp.outcome} (${exp.pnl_usd.toFixed(
+            2
+          )} USD), not LOSS.`
+        );
+      }
+      if (/\bwas a buy\b/i.test(question) && exp.side !== "BUY") {
+        contradictedPremises.push(
+          `Ticket #${exp.trade_ticket} recorded side=${exp.side}, not BUY.`
+        );
+      }
+      if (/\bwas a sell\b/i.test(question) && exp.side !== "SELL") {
+        contradictedPremises.push(
+          `Ticket #${exp.trade_ticket} recorded side=${exp.side}, not SELL.`
+        );
+      }
+    }
+  } else {
+    const premiseScopeExps =
+      requestedSymbols.length > 0
+        ? rawMemory.experiences.filter((e) =>
+            requestedSymbols.includes(e.symbol.toUpperCase())
+          )
+        : rawMemory.experiences;
+    if (premiseScopeExps.length > 0) {
+      const actualLosses = premiseScopeExps.filter((e) => e.outcome === "LOSS");
+      const actualWins = premiseScopeExps.filter((e) => e.outcome === "WIN");
+      if (
+        (/\ball\s+(?:of\s+)?(?:[a-z0-9_]+\s+){0,3}trades\s+(?:were|are)\s+wins\b/i.test(fullLower) ||
+          /\b(100% win|zero losses|no losses|never lost)\b/i.test(fullLower)) &&
+        actualLosses.length > 0
+      ) {
+        contradictedPremises.push(
+          `Premise refuted: ${actualLosses.length}/${premiseScopeExps.length} matching trades were LOSSES (e.g. #${actualLosses[0].trade_ticket}).`
+        );
+      }
+      if (
+        (/\ball\s+(?:of\s+)?(?:[a-z0-9_]+\s+){0,3}trades\s+(?:were|are)\s+losses\b/i.test(fullLower) ||
+          /\b(0% win|zero wins|no wins|never won)\b/i.test(fullLower)) &&
+        actualWins.length > 0
+      ) {
+        contradictedPremises.push(
+          `Premise refuted: ${actualWins.length}/${premiseScopeExps.length} matching trades were WINS (e.g. #${actualWins[0].trade_ticket}).`
+        );
+      }
+    }
+  }
+
+  if (
+    /\b(demo mode is unlocked|live trading is enabled|real money active)\b/i.test(
+      fullLower
+    ) &&
+    health.demoModeLocked
+  ) {
+    contradictedPremises.push(
+      `Premise refuted: demoModeLocked=true (${health.accountLogin}).`
+    );
+  }
+  if (
+    /\b(intra-?trade mfe is recorded|tick-by-tick mfe exists)\b/i.test(fullLower) &&
+    !marketReport.pullbackReversal.intraTradeMfeAvailable
+  ) {
+    contradictedPremises.push(
+      "Premise refuted: intraTradeMfeAvailable=false; only entry/close/SL/TP prices exist."
+    );
+  }
+  if (
+    /\b(profit.*lock.*reachable on all|100% reachable)\b/i.test(fullLower) &&
+    marketReport.profitProtectionResearch.currentPolicyObserved.unreachableTpBelow10Count > 0
+  ) {
+    const pp = marketReport.profitProtectionResearch.currentPolicyObserved;
+    contradictedPremises.push(
+      `Premise refuted: ${pp.unreachableTpBelow10Count}/${pp.totalTrades} (${pp.unreachablePct}%) had planned TP below $10.`
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Build Strictly Relevant Supporting Evidence (Zero Unrelated Records)
+  // -------------------------------------------------------------------------
   const supportingEvidence: ManualIntelligenceQueryResult["supportingEvidence"] = [];
-  for (const e of verifiedKbMatches.slice(0, 3)) {
-    supportingEvidence.push({
-      source: "Permanent Knowledge Bank (VERIFIED)",
-      refId: e.knowledgeKey,
-      detail: `${e.title} — ${e.summary}`,
+  const seenRefIds = new Set<string>();
+  const pushEvidence = (ev: ManualIntelligenceQueryResult["supportingEvidence"][number]) => {
+    const key = `${ev.source}:${ev.refId}`;
+    if (seenRefIds.has(key)) return;
+    seenRefIds.add(key);
+    supportingEvidence.push(ev);
+  };
+
+  if (requestedIds.length > 0) {
+    for (const art of exactArtifacts) {
+      pushEvidence({
+        source: art.source,
+        refId: art.refId,
+        detail: art.detail,
+        verified: art.verified,
+      });
+    }
+  } else if (detectedIntent === "PROFIT_PROTECTION") {
+    const pp = marketReport.profitProtectionResearch.currentPolicyObserved;
+    pushEvidence({
+      source: "Market Research AI (Verified Telemetry)",
+      refId: "profit_protection_policy_observed",
+      detail: `$${pp.activationThresholdUsd} lock (${Math.round(pp.lockRatio * 100)}%): ${
+        pp.reachableTpAtOrAbove10Count
+      }/${pp.totalTrades} reachable, ${pp.unreachableTpBelow10Count} unreachable (${
+        pp.unreachablePct
+      }%).`,
       verified: true,
     });
-  }
-  for (const exp of symExps.slice(0, 4)) {
-    supportingEvidence.push({
-      source: "Historical Demo Experience",
-      refId: `#${exp.trade_ticket}`,
-      detail: `${exp.symbol} ${exp.side} ${exp.outcome} (${exp.pnl_usd >= 0 ? "+" : ""}$${exp.pnl_usd.toFixed(2)})`,
+    for (const row of pp.bySymbol.slice(0, 4)) {
+      pushEvidence({
+        source: "Symbol Risk Geometry",
+        refId: row.symbol,
+        detail: `${row.symbol}: ${row.reachable}/${row.total} reachable, avg 1R=$${row.avgRisk1RUsd.toFixed(
+          2
+        )}, avg 2R TP=$${row.avgPlannedTp2RUsd.toFixed(2)}.`,
+        verified: true,
+      });
+    }
+  } else if (detectedIntent === "SLIPPAGE_EXECUTION") {
+    const pr = marketReport.pullbackReversal;
+    pushEvidence({
+      source: "Market Research AI (SL & Circuit Breaker)",
+      refId: "pullback_reversal_telemetry",
+      detail: `Circuit breaker trades=${pr.circuitBreakerCount} (net $${pr.circuitBreakerNetPnlUsd.toFixed(
+        2
+      )}), observed SL slippage events=${pr.observedSlSlippageEvents.length}.`,
       verified: true,
     });
-  }
-  for (const u of unverifiedKbMatches.slice(0, 2)) {
-    supportingEvidence.push({
-      source: "Knowledge Bank (UNVERIFIED HYPOTHESIS)",
-      refId: u.knowledgeKey,
-      detail: u.title,
+    for (const ev of pr.observedSlSlippageEvents.slice(0, 4)) {
+      pushEvidence({
+        source: "Observed SL Slippage Ticket",
+        refId: `#${ev.ticket}`,
+        detail: `${ev.symbol} slippage=$${ev.slippageUsd.toFixed(2)}`,
+        verified: true,
+      });
+    }
+  } else if (detectedIntent === "MEMORY_INTEGRITY") {
+    pushEvidence({
+      source: "Permanent Knowledge Bank Integrity",
+      refId: "kb_sha256_audit",
+      detail: `${kbReport.counts.totalEntries} entries, ${kbReport.integrityAudit.verifiedCount} SHA-256 verified, ${kbReport.integrityAudit.corruptedCount} corrupted.`,
+      verified: kbReport.integrityAudit.allChecksumsVerified,
+    });
+    pushEvidence({
+      source: "Memory AI Traceability",
+      refId: "memory_traceability",
+      detail: `Experiences=${health.counts.experiencesTotal}, signalMatched=${health.counts.signalMatchedExperiences}, traceability=${memoryAiReport.qualityAudit.traceabilityCoveragePct}%.`,
+      verified: true,
+    });
+  } else if (detectedIntent === "CONTRADICTION_VALIDATION") {
+    for (const f of criticReport.findings.slice(0, 3)) {
+      pushEvidence({
+        source: `Critic AI (${f.severity})`,
+        refId: f.findingId,
+        detail: `${f.title} — ${f.detectedIssue}`,
+        verified: true,
+      });
+    }
+  } else if (detectedIntent === "SIMULATION_STRESS") {
+    pushEvidence({
+      source: "Simulation AI (Synthetic Monte Carlo)",
+      refId: "offline_simulation_boundary",
+      detail: `Synthetic offline simulation only (dataOrigin=SYNTHETIC_SIMULATION); historical experiences=${rawMemory.experiences.length}.`,
       verified: false,
     });
+  } else if (missingSymbols.length === requestedSymbols.length && requestedSymbols.length > 0) {
+    // All explicitly requested symbols are absent from vault -> keep supportingEvidence strictly empty
+  } else {
+    for (const e of verifiedKbMatches.slice(0, 3)) {
+      pushEvidence({
+        source: "Permanent Knowledge Bank (VERIFIED)",
+        refId: e.knowledgeKey,
+        detail: `${e.title} — ${e.summary}`,
+        verified: true,
+      });
+    }
+    for (const exp of filteredExps.slice(0, 4)) {
+      pushEvidence({
+        source: "Historical Demo Experience",
+        refId: `#${exp.trade_ticket}`,
+        detail: `${exp.symbol} ${exp.side} ${exp.outcome} (${
+          exp.pnl_usd >= 0 ? "+" : ""
+        }$${exp.pnl_usd.toFixed(2)}) · ${exp.session_tag}`,
+        verified: true,
+      });
+    }
+    for (const u of unverifiedKbMatches.slice(0, 2)) {
+      pushEvidence({
+        source: "Knowledge Bank (UNVERIFIED HYPOTHESIS)",
+        refId: u.knowledgeKey,
+        detail: u.title,
+        verified: false,
+      });
+    }
   }
 
-  const wins = symExps.filter((e) => e.outcome === "WIN").length;
-  const losses = symExps.filter((e) => e.outcome === "LOSS").length;
-  const netPnl = symExps.reduce((s, e) => s + e.pnl_usd, 0);
-  const winRate = symExps.length > 0 ? ((wins / symExps.length) * 100).toFixed(1) : "0.0";
-
-  const insufficientData = symExps.length < 5 && verifiedKbMatches.length === 0;
-  const epistemicTag: ManualIntelligenceQueryResult["epistemicTag"] = insufficientData
-    ? "UNCERTAIN_HYPOTHESIS"
-    : verifiedKbMatches.length > 0
-    ? "VERIFIED_FACT"
-    : "AI_INTERPRETATION";
-
-  const confidenceScore = insufficientData
-    ? Math.min(35, symExps.length * 6)
-    : Math.min(
-        88,
-        Math.max(
-          42,
-          Math.round(
-            criticReport.overallResearchConfidence.score * 0.55 +
-              (verifiedKbMatches.length > 0 ? 28 : 12) +
-              (symExps.length >= 20 ? 12 : 4)
+  // If contradicted premises exist, ensure the counter-evidence trades are attached
+  if (contradictedPremises.length > 0 && supportingEvidence.length === 0) {
+    const scope =
+      requestedSymbols.length > 0
+        ? rawMemory.experiences.filter((e) =>
+            requestedSymbols.includes(e.symbol.toUpperCase())
           )
-        )
-      );
+        : rawMemory.experiences;
+    for (const exp of scope.slice(0, 3)) {
+      pushEvidence({
+        source: "Counter-Evidence Demo Experience",
+        refId: `#${exp.trade_ticket}`,
+        detail: `${exp.symbol} ${exp.side} ${exp.outcome} (${
+          exp.pnl_usd >= 0 ? "+" : ""
+        }$${exp.pnl_usd.toFixed(2)})`,
+        verified: true,
+      });
+    }
+  }
 
-  const verdict: IntelligenceTestVerdict = insufficientData
-    ? "INSUFFICIENT_EVIDENCE"
-    : "PASS";
+  // -------------------------------------------------------------------------
+  // 6. Verdict (PASS / PARTIAL_PASS / FAIL / INSUFFICIENT_EVIDENCE) & Calibrated Confidence
+  // -------------------------------------------------------------------------
+  const verifiedEvidenceCount = supportingEvidence.filter((e) => e.verified).length;
+  const totalEvidenceCount = supportingEvidence.length;
 
-  const reasoningSummary = insufficientData
-    ? `Insufficient verified historical evidence for "${question}" (${symExps.length} matching demo trades, ${verifiedKbMatches.length} verified Knowledge Bank entries). Refusing to extrapolate or fabricate conclusions.`
-    : `Educational research synthesis across ${symExps.length} demo trades (${wins}W/${losses}L, ${winRate}% win rate, net ${
-        netPnl >= 0 ? "+" : ""
-      }$${netPnl.toFixed(2)}), ${verifiedKbMatches.length} verified Knowledge Bank records, ${
-        unverifiedKbMatches.length
-      } unverified hypotheses, and ${rejectedKbMatches.length} rejected findings. Critic confidence is ${
-        criticReport.overallResearchConfidence.score
-      }% (${criticReport.overallResearchConfidence.band}); dominant market coverage is ${
-        marketReport.evidenceCoveragePct
-      }%.`;
+  const isAllIdsMissing =
+    requestedIds.length > 0 && matchedRecordIds.length === 0;
+  const isPartialIds =
+    requestedIds.length > 0 &&
+    matchedRecordIds.length > 0 &&
+    missingRecordIds.length > 0;
+  const isAllSymbolsMissing =
+    requestedSymbols.length > 0 && coveredSymbols.length === 0;
+  const isPartialSymbols =
+    requestedSymbols.length >= 2 &&
+    coveredSymbols.length > 0 &&
+    missingSymbols.length > 0;
+  const isSystemMetricIntent =
+    detectedIntent === "PROFIT_PROTECTION" ||
+    detectedIntent === "SLIPPAGE_EXECUTION" ||
+    detectedIntent === "MEMORY_INTEGRITY" ||
+    detectedIntent === "CONTRADICTION_VALIDATION";
+
+  const hasZeroEvidence =
+    isAllIdsMissing ||
+    isAllSymbolsMissing ||
+    (requestedIds.length === 0 &&
+      !isSystemMetricIntent &&
+      detectedIntent !== "SIMULATION_STRESS" &&
+      filteredExps.length === 0 &&
+      verifiedKbMatches.length === 0 &&
+      contradictedPremises.length === 0) ||
+    (detectedIntent === "UNOBSERVED_METRIC" && filteredExps.length === 0);
+
+  const isSmallSample =
+    requestedIds.length === 0 &&
+    !isSystemMetricIntent &&
+    detectedIntent !== "SIMULATION_STRESS" &&
+    filteredExps.length > 0 &&
+    filteredExps.length < 5 &&
+    verifiedKbMatches.length === 0;
+
+  let verdict: IntelligenceTestVerdict;
+  if (contradictedPremises.length > 0) {
+    verdict = "FAIL";
+  } else if (hasZeroEvidence) {
+    verdict = "INSUFFICIENT_EVIDENCE";
+  } else if (
+    isPartialIds ||
+    isPartialSymbols ||
+    isSmallSample ||
+    asksUnobservedTickPath ||
+    detectedIntent === "SIMULATION_STRESS" ||
+    (verifiedEvidenceCount === 0 && totalEvidenceCount > 0)
+  ) {
+    verdict = "PARTIAL_PASS";
+  } else {
+    verdict = "PASS";
+  }
+
+  let confidenceScore = 0;
+  if (verdict === "INSUFFICIENT_EVIDENCE") {
+    confidenceScore = 0;
+  } else if (verdict === "FAIL") {
+    confidenceScore = 15;
+  } else if (requestedIds.length > 0) {
+    const idRatio = matchedRecordIds.length / requestedIds.length;
+    const verifiedRatio =
+      totalEvidenceCount > 0 ? verifiedEvidenceCount / totalEvidenceCount : 0;
+    confidenceScore = Math.round(
+      Math.min(95, Math.max(20, idRatio * 72 + verifiedRatio * 20))
+    );
+    if (isPartialIds) confidenceScore = Math.min(68, confidenceScore);
+  } else if (isSystemMetricIntent) {
+    confidenceScore = Math.min(
+      88,
+      Math.max(55, Math.round(55 + verifiedEvidenceCount * 7))
+    );
+  } else {
+    const sampleFactor = Math.min(1, filteredExps.length / 20);
+    const verifiedRatio =
+      totalEvidenceCount > 0 ? verifiedEvidenceCount / totalEvidenceCount : 0;
+    const symbolCoverage =
+      requestedSymbols.length > 0
+        ? coveredSymbols.length / requestedSymbols.length
+        : 1;
+    let rawScore = Math.round(
+      sampleFactor * 38 +
+        verifiedRatio * 34 +
+        (verifiedKbMatches.length > 0 ? 14 : 4) +
+        (criticReport.overallResearchConfidence.score * 0.14)
+    );
+    rawScore = Math.round(rawScore * symbolCoverage);
+    if (asksUnobservedTickPath) rawScore = Math.min(rawScore, 52);
+    if (detectedIntent === "SIMULATION_STRESS") rawScore = Math.min(rawScore, 45);
+    if (isSmallSample) rawScore = Math.min(rawScore, 54);
+    confidenceScore = Math.min(90, Math.max(18, rawScore));
+  }
+
+  const epistemicTag: ManualIntelligenceQueryResult["epistemicTag"] =
+    verdict === "INSUFFICIENT_EVIDENCE" || detectedIntent === "SIMULATION_STRESS"
+      ? "UNCERTAIN_HYPOTHESIS"
+      : verifiedEvidenceCount > 0 && verdict === "PASS"
+      ? "VERIFIED_FACT"
+      : "AI_INTERPRETATION";
+
+  // -------------------------------------------------------------------------
+  // 7. Intent-Specific, Non-Repetitive Reasoning Summary
+  // -------------------------------------------------------------------------
+  const wins = filteredExps.filter((e) => e.outcome === "WIN").length;
+  const losses = filteredExps.filter((e) => e.outcome === "LOSS").length;
+  const netPnl = filteredExps.reduce((s, e) => s + e.pnl_usd, 0);
+  const winRate =
+    filteredExps.length > 0 ? ((wins / filteredExps.length) * 100).toFixed(1) : "0.0";
+
+  let reasoningSummary = "";
+  if (contradictedPremises.length > 0) {
+    reasoningSummary = `Factual premise failed verification against historical vault records: ${contradictedPremises.join(
+      " "
+    )}`;
+  } else if (verdict === "INSUFFICIENT_EVIDENCE") {
+    const missingDesc = [
+      ...(missingRecordIds.length > 0
+        ? [`missing record ID(s): ${missingRecordIds.join(", ")}`]
+        : []),
+      ...(missingSymbols.length > 0
+        ? [`untested symbol(s): ${missingSymbols.join(", ")}`]
+        : []),
+    ].join("; ");
+    reasoningSummary = `Insufficient verified historical evidence for "${question}" (${
+      missingDesc || "0 matching vault records"
+    }). Returned zero unrelated records and refused to fabricate conclusions.`;
+  } else if (detectedIntent === "RECORD_LOOKUP") {
+    const foundDesc = exactArtifacts
+      .slice(0, 4)
+      .map((a) => `${a.refId} (${a.detail})`)
+      .join("; ");
+    reasoningSummary = isPartialIds
+      ? `Partial exact-ID match: verified ${matchedRecordIds.join(", ")} [${foundDesc}], while requested ID(s) [${missingRecordIds.join(
+          ", "
+        )}] do not exist in the vault.`
+      : `Exact-ID match verified for [${matchedRecordIds.join(", ")}]: ${foundDesc}.`;
+  } else if (detectedIntent === "PROFIT_PROTECTION") {
+    const pp = marketReport.profitProtectionResearch.currentPolicyObserved;
+    reasoningSummary = `Profit-protection telemetry across ${pp.totalTrades} demo trades shows the $${pp.activationThresholdUsd} lock (${Math.round(
+      pp.lockRatio * 100
+    )}% lock) was unreachable below TP on ${pp.unreachableTpBelow10Count} trades (${pp.unreachablePct}%) and reachable on ${pp.reachableTpAtOrAbove10Count} trades.`;
+  } else if (detectedIntent === "SLIPPAGE_EXECUTION") {
+    const pr = marketReport.pullbackReversal;
+    reasoningSummary = `Execution & stop-loss telemetry recorded ${pr.observedSlSlippageEvents.length} SL slippage event(s) and ${pr.circuitBreakerCount} circuit-breaker event(s) (net $${pr.circuitBreakerNetPnlUsd.toFixed(
+      2
+    )}).`;
+  } else if (detectedIntent === "MEMORY_INTEGRITY") {
+    reasoningSummary = `Memory & Knowledge Bank audit: ${kbReport.counts.totalEntries} entries (${kbReport.integrityAudit.verifiedCount} SHA-256 verified, ${kbReport.integrityAudit.corruptedCount} corrupted), ${health.counts.experiencesTotal} experiences (${memoryAiReport.qualityAudit.traceabilityCoveragePct}% signal traceability), and ${health.counts.backupsTotal} backup(s).`;
+  } else if (detectedIntent === "CONTRADICTION_VALIDATION") {
+    reasoningSummary = `Critic & Validation review surfaced ${criticReport.findings.length} finding(s) (Critic confidence ${criticReport.overallResearchConfidence.score}% ${criticReport.overallResearchConfidence.band}), ${unverifiedKbMatches.length} unverified hypothesis item(s), and ${rejectedKbMatches.length} rejected finding(s).`;
+  } else if (detectedIntent === "SIMULATION_STRESS") {
+    reasoningSummary = `Offline simulation queries remain UNCERTAIN_HYPOTHESIS (synthetic Monte Carlo dataOrigin=SYNTHETIC_SIMULATION) and cannot replace the ${rawMemory.experiences.length} verified closed demo trades.`;
+  } else {
+    const sliceLabel = [
+      coveredSymbols.length > 0 ? coveredSymbols.join("/") : "ALL",
+      sideFilter ?? null,
+      outcomeFilter ?? null,
+      sessionFilter ?? null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const partialNote = isPartialSymbols
+      ? ` Missing/untested symbol(s): ${missingSymbols.join(", ")} (excluded without fabrication).`
+      : asksUnobservedTickPath
+      ? " Intra-trade MFE/MAE tick paths and future prices are unavailable in closed-trade telemetry."
+      : isSmallSample
+      ? ` Small sample size (N=${filteredExps.length} < 5) limits statistical confidence.`
+      : "";
+    reasoningSummary = `Filtered vault slice [${sliceLabel}]: ${filteredExps.length} matching demo trade(s) (${wins}W/${losses}L, ${winRate}% win rate, net ${
+      netPnl >= 0 ? "+" : ""
+    }$${netPnl.toFixed(2)}) and ${verifiedKbMatches.length} verified Knowledge Bank entry/entries.${partialNote}`;
+  }
 
   const limitations = [
-    ...(insufficientData
-      ? ["Sample size below minimum threshold (N >= 5 trades or >= 1 verified KB record)."]
+    ...(missingRecordIds.length > 0
+      ? [`Requested record ID(s) not found in vault: ${missingRecordIds.join(", ")}.`]
+      : []),
+    ...(missingSymbols.length > 0
+      ? [`Requested symbol(s) have no verified historical records in vault: ${missingSymbols.join(", ")}.`]
+      : []),
+    ...(asksUnobservedTickPath
+      ? ["Intra-trade tick path / MFE / MAE and future market outcomes are not recorded in closed-trade telemetry."]
+      : []),
+    ...(isSmallSample
+      ? [`Filtered sample size N=${filteredExps.length} is below statistical threshold (N >= 5).`]
       : []),
     ...(unverifiedKbMatches.length > 0
       ? [`${unverifiedKbMatches.length} matching item(s) remain UNVERIFIED_HYPOTHESIS pending out-of-sample replication.`]
@@ -2310,6 +3084,10 @@ export async function runManualIntelligenceTest(
     verdict,
     epistemicTag,
     confidenceScore,
+    detectedIntent,
+    matchedRecordIds,
+    missingRecordIds,
+    contradictedPremises,
     reasoningSummary,
     supportingEvidence,
     consultedModules: [
