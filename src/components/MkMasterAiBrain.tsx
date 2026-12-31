@@ -1,6 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Component,
+  ErrorInfo,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   Activity,
   AlertTriangle,
@@ -38,6 +48,51 @@ import AiTestingLabPanel from "@/components/AiTestingLabPanel";
 
 interface MkMasterAiBrainProps {
   lessons: MkMentalityLesson[];
+  openTestingLabTrigger?: number;
+}
+
+class TestingLabModalErrorBoundary extends Component<
+  { children: ReactNode; onRetry: () => void },
+  { error: Error | null }
+> {
+  constructor(props: { children: ReactNode; onRetry: () => void }) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Phase 13 Testing Lab modal render error:", error, info);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-5 space-y-3 text-xs text-rose-100">
+          <div className="font-bold text-rose-300">
+            Testing Lab Recovery Mode
+          </div>
+          <p className="text-slate-300">
+            {this.state.error.message || "Unexpected Testing Lab render error."}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ error: null });
+              this.props.onRetry();
+            }}
+            className="px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 font-bold"
+          >
+            Reload Testing Lab
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 const SYMBOLS = ["ALL", "XAUUSD", "EURUSD", "GBPUSD", "BTCUSD"] as const;
@@ -841,17 +896,31 @@ function resolveModuleVerificationStatus(
   };
 }
 
-export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) {
+export default function MkMasterAiBrain({
+  lessons = [],
+  openTestingLabTrigger = 0,
+}: MkMasterAiBrainProps) {
   const [overview, setOverview] = useState<MasterBrainOverview | null>(null);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("ALL");
   const [loading, setLoading] = useState<boolean>(true);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [testingLabOpen, setTestingLabOpen] = useState<boolean>(false);
+  const [portalReady, setPortalReady] = useState<boolean>(false);
   const [liveLabReport, setLiveLabReport] = useState<AiTestingLabReport | null>(null);
   const inFlightRef = useRef<boolean>(false);
   const testingLabInlineRef = useRef<HTMLDivElement | null>(null);
 
   const LKG_BRAIN_KEY = "exness_lkg_master_brain_v1";
+
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (openTestingLabTrigger > 0) {
+      setTestingLabOpen(true);
+    }
+  }, [openTestingLabTrigger]);
 
   useEffect(() => {
     if (overview?.testingLabReport) {
@@ -948,13 +1017,15 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
           );
           if (cached) {
             const parsed = JSON.parse(cached) as MasterBrainOverview;
-            setOverview((prev) =>
-              prev ?? {
-                ...parsed,
-                isStale: true,
-                staleReason: msg,
-              }
-            );
+            if (parsed && parsed.integritySummary && parsed.genuineActivity) {
+              setOverview((prev) =>
+                prev ?? {
+                  ...parsed,
+                  isStale: true,
+                  staleReason: msg,
+                }
+              );
+            }
           }
         } catch {
           // Ignore malformed cache
@@ -973,8 +1044,11 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
           `${LKG_BRAIN_KEY}_${selectedSymbol || "ALL"}`
         );
         if (cached) {
-          setOverview(JSON.parse(cached) as MasterBrainOverview);
-          setLoading(false);
+          const parsed = JSON.parse(cached) as MasterBrainOverview;
+          if (parsed && parsed.integritySummary && parsed.genuineActivity) {
+            setOverview(parsed);
+            setLoading(false);
+          }
         }
       } catch {
         // Ignore malformed cache
@@ -982,6 +1056,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
     }
     void loadMasterBrain(selectedSymbol, false);
   }, [loadMasterBrain, selectedSymbol]);
+
+  const effectiveModuleSlots = useMemo(() => {
+    const incoming = Array.isArray(overview?.moduleSlots) ? overview.moduleSlots : [];
+    const byId = new Map(incoming.map((slot) => [slot.id, slot]));
+    return MASTER_BRAIN_MODULE_SLOTS.map((baseSlot) => byId.get(baseSlot.id) ?? baseSlot);
+  }, [overview?.moduleSlots]);
 
   const fallbackCounts = useMemo(() => {
     const safe = Array.isArray(lessons) ? lessons : [];
@@ -1059,11 +1139,12 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            data-testid="brain-open-testing-lab-btn"
             onClick={() => setTestingLabOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/50 shadow-lg shadow-cyan-500/10 transition"
           >
             <FlaskConical className="w-3.5 h-3.5 text-cyan-300" />
-            Open AI Testing Lab
+            Open Testing Lab
           </button>
           <button
             type="button"
@@ -1401,11 +1482,19 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                     }
                   >
                     {node.slotId && (
-                      <title>
-                        {isLabNode
-                          ? "Click to open AI Intelligence Testing Laboratory"
-                          : `Click to jump to ${node.label || node.slotId}`}
-                      </title>
+                      <>
+                        <title>
+                          {isLabNode
+                            ? "Click to open AI Intelligence Testing Laboratory"
+                            : `Click to jump to ${node.label || node.slotId}`}
+                        </title>
+                        <circle
+                          cx={node.cx}
+                          cy={node.cy}
+                          r={34}
+                          fill="transparent"
+                        />
+                      </>
                     )}
                     {isRingNode && (
                       <circle
@@ -1658,7 +1747,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             <span>
               Query Latency:{" "}
               <strong className="text-cyan-300">
-                {overview?.genuineActivity.queryDurationMs ?? "—"} ms
+                {overview?.genuineActivity?.queryDurationMs ?? "—"} ms
               </strong>
             </span>
           </div>
@@ -1713,7 +1802,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
               </div>
               <div className="text-2xl font-extrabold font-mono text-emerald-300 mt-1">
-                {overview
+                {overview?.integritySummary
                   ? `${overview.integritySummary.passedCount}/${overview.integritySummary.totalCount}`
                   : "—"}
               </div>
@@ -1792,7 +1881,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
             )}
 
             {/* Real Per-Symbol Historical Distribution */}
-            {overview && overview.symbolBreakdown.length > 0 && (
+            {overview && Array.isArray(overview.symbolBreakdown) && overview.symbolBreakdown.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
                 {overview.symbolBreakdown.map((sb) => (
                   <div
@@ -1824,7 +1913,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
               <Activity className="w-3.5 h-3.5 text-emerald-400" />
               Latest Recorded Trade:{" "}
               <strong className="text-slate-200">
-                {overview?.genuineActivity.latestExperienceClosedAt
+                {overview?.genuineActivity?.latestExperienceClosedAt
                   ? new Date(
                       overview.genuineActivity.latestExperienceClosedAt
                     ).toLocaleString()
@@ -1835,7 +1924,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
               Last Verified Health Check:{" "}
               <strong className="text-slate-200">
-                {overview?.genuineActivity.healthCheckedAt
+                {overview?.genuineActivity?.healthCheckedAt
                   ? new Date(
                       overview.genuineActivity.healthCheckedAt
                     ).toLocaleTimeString()
@@ -1861,7 +1950,7 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {(overview?.moduleSlots || MASTER_BRAIN_MODULE_SLOTS).map((slot) => {
+          {effectiveModuleSlots.map((slot) => {
             const isActive = slot.status === "ACTIVE_READ_ONLY";
             const isTestingLab = slot.id === "AI_TESTING_LAB";
             const liveStatus = isActive
@@ -2013,64 +2102,72 @@ export default function MkMasterAiBrain({ lessons = [] }: MkMasterAiBrainProps) 
         />
       </div>
 
-      {/* DEDICATED INTERACTIVE AI INTELLIGENCE TESTING LABORATORY MODAL */}
-      {testingLabOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Dedicated AI Intelligence Testing Laboratory"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setTestingLabOpen(false);
-          }}
-        >
-          <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border border-cyan-500/50 bg-[#040814] shadow-2xl shadow-cyan-500/20 p-4 sm:p-5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <FlaskConical className="w-4 h-4 text-cyan-300" />
-                <span className="text-xs sm:text-sm font-extrabold text-white">
-                  Dedicated AI Intelligence Testing Laboratory
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
-                  OFFLINE &amp; EDUCATIONAL · DEMO LOCKED
-                </span>
+      {/* DEDICATED INTERACTIVE AI INTELLIGENCE TESTING LABORATORY MODAL (Portaled to document.body) */}
+      {testingLabOpen &&
+        portalReady &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Dedicated AI Intelligence Testing Laboratory"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTestingLabOpen(false);
+            }}
+          >
+            <div className="relative w-full max-w-6xl max-h-[92vh] overflow-y-auto rounded-2xl border border-cyan-500/50 bg-[#040814] shadow-2xl shadow-cyan-500/20 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <FlaskConical className="w-4 h-4 text-cyan-300" />
+                  <span className="text-xs sm:text-sm font-extrabold text-white">
+                    Dedicated AI Intelligence Testing Laboratory
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                    OFFLINE &amp; EDUCATIONAL · DEMO LOCKED
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTestingLabOpen(false);
+                      testingLabInlineRef.current?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start",
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700"
+                  >
+                    <ArrowDown className="w-3.5 h-3.5" />
+                    Inline View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTestingLabOpen(false)}
+                    aria-label="Close Testing Laboratory"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/40"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Close
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTestingLabOpen(false);
-                    testingLabInlineRef.current?.scrollIntoView({
-                      behavior: "smooth",
-                      block: "start",
-                    });
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700"
-                >
-                  <ArrowDown className="w-3.5 h-3.5" />
-                  Inline View
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTestingLabOpen(false)}
-                  aria-label="Close Testing Laboratory"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-500/40"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  Close
-                </button>
-              </div>
-            </div>
 
-            <AiTestingLabPanel
-              isModal
-              selectedSymbol={selectedSymbol}
-              initialReport={liveLabReport ?? overview?.testingLabReport ?? null}
-              onReportChange={handleTestingLabReportChange}
-            />
-          </div>
-        </div>
-      )}
+              <TestingLabModalErrorBoundary
+                onRetry={() => void loadMasterBrain(selectedSymbol, true)}
+              >
+                <AiTestingLabPanel
+                  isModal
+                  selectedSymbol={selectedSymbol}
+                  initialReport={liveLabReport ?? overview?.testingLabReport ?? null}
+                  onReportChange={handleTestingLabReportChange}
+                />
+              </TestingLabModalErrorBoundary>
+            </div>
+          </div>,
+          document.body
+        )}
     </section>
   );
 }

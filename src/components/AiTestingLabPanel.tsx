@@ -83,13 +83,18 @@ export default function AiTestingLabPanel({
   const [errorText, setErrorText] = useState<string | null>(null);
   const inFlightRef = useRef<boolean>(false);
 
+  const latestManualRef = useRef<ManualIntelligenceQueryResult | null>(
+    initialReport?.recentManualResults?.[0] ?? null
+  );
+  latestManualRef.current = latestManual;
+
   useEffect(() => {
-    if (initialReport) {
+    if (initialReport && Array.isArray(initialReport.moduleTests)) {
       setReport(initialReport);
-      if (initialReport.recentManualResults?.length && !latestManual) {
+      if (initialReport.recentManualResults?.length && !latestManualRef.current) {
         setLatestManual(initialReport.recentManualResults[0]);
       }
-      if (typeof window !== "undefined") {
+      if (typeof window !== "undefined" && initialReport.moduleTests.length > 0) {
         try {
           window.localStorage.setItem(LKG_LAB_STORAGE_KEY, JSON.stringify(initialReport));
         } catch {
@@ -97,7 +102,7 @@ export default function AiTestingLabPanel({
         }
       }
     }
-  }, [initialReport, latestManual]);
+  }, [initialReport]);
 
   useEffect(() => {
     if (!initialReport && typeof window !== "undefined") {
@@ -105,9 +110,15 @@ export default function AiTestingLabPanel({
         const cached = window.localStorage.getItem(LKG_LAB_STORAGE_KEY);
         if (cached) {
           const parsed = JSON.parse(cached) as AiTestingLabReport;
-          setReport(parsed);
-          if (parsed.recentManualResults?.length) {
-            setLatestManual(parsed.recentManualResults[0]);
+          if (
+            parsed &&
+            Array.isArray(parsed.moduleTests) &&
+            parsed.performanceMetrics?.metricFormulas
+          ) {
+            setReport(parsed);
+            if (parsed.recentManualResults?.length) {
+              setLatestManual(parsed.recentManualResults[0]);
+            }
           }
         }
       } catch {
@@ -117,7 +128,9 @@ export default function AiTestingLabPanel({
   }, [initialReport]);
 
   useEffect(() => {
-    if (report) return;
+    if (report && Array.isArray(report.moduleTests) && report.moduleTests.length > 0) {
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -127,10 +140,10 @@ export default function AiTestingLabPanel({
         });
         if (!res.ok) return;
         const data = (await res.json()) as AiTestingLabReport;
-        if (!cancelled) {
+        if (!cancelled && data && Array.isArray(data.moduleTests)) {
           setReport(data);
           onReportChange?.(data);
-          if (data.recentManualResults?.length && !latestManual) {
+          if (data.recentManualResults?.length && !latestManualRef.current) {
             setLatestManual(data.recentManualResults[0]);
           }
         }
@@ -141,7 +154,7 @@ export default function AiTestingLabPanel({
     return () => {
       cancelled = true;
     };
-  }, [report, onReportChange, latestManual]);
+  }, [report, onReportChange]);
 
   const executeLabPost = useCallback(
     async (
@@ -368,7 +381,12 @@ export default function AiTestingLabPanel({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {metricCards.map((mc) => {
-              const f = metrics.metricFormulas[mc.key];
+              const f = metrics.metricFormulas?.[mc.key] ?? {
+                passed: 0,
+                total: 0,
+                formula: "Assertion ratio",
+              };
+              const safeVal = Number.isFinite(mc.value) ? mc.value : 0;
               return (
                 <div
                   key={mc.key}
@@ -377,12 +395,12 @@ export default function AiTestingLabPanel({
                 >
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-semibold text-slate-300">{mc.label}</span>
-                    <span className="font-mono font-extrabold text-white">{mc.value}%</span>
+                    <span className="font-mono font-extrabold text-white">{safeVal}%</span>
                   </div>
                   <div className="mt-1.5 h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
-                      className={`h-full ${metricBarColor(mc.value)} transition-all`}
-                      style={{ width: `${mc.value}%` }}
+                      className={`h-full ${metricBarColor(safeVal)} transition-all`}
+                      style={{ width: `${safeVal}%` }}
                     />
                   </div>
                   <div className="text-[10px] font-mono text-slate-500 mt-1">

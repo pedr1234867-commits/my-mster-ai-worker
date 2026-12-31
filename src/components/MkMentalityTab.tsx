@@ -5,6 +5,7 @@ import {
   Brain,
   CheckCircle2,
   Filter,
+  FlaskConical,
   PlusCircle,
   ShieldAlert,
   ShieldCheck,
@@ -31,6 +32,7 @@ export default function MkMentalityTab({
   const [filterResult, setFilterResult] = useState<"ALL" | "LOSS" | "WIN">("ALL");
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [showAddRule, setShowAddRule] = useState(false);
+  const [openTestingLabTrigger, setOpenTestingLabTrigger] = useState(0);
 
   const [newSymbol, setNewSymbol] = useState("XAUUSD");
   const [newSide, setNewSide] = useState<"BUY" | "SELL">("BUY");
@@ -130,8 +132,33 @@ export default function MkMentalityTab({
 
   return (
     <div className="space-y-5">
+      {/* MK MENTALITY QUICK-ACCESS BAR FOR PHASE 13 AI TESTING LAB */}
+      <div className="rounded-2xl border border-cyan-500/40 bg-gradient-to-r from-[#061124] via-[#091933] to-[#061124] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-lg shadow-cyan-500/10">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wider bg-cyan-500/20 text-cyan-200 border border-cyan-400/50">
+            <FlaskConical className="w-3.5 h-3.5 text-cyan-300" />
+            PHASE 13 · AI TESTING LAB
+          </span>
+          <span className="text-xs text-slate-200 font-medium">
+            Interactive Offline Intelligence Lab, Module Verification &amp; System Audit
+          </span>
+        </div>
+        <button
+          type="button"
+          data-testid="mk-mentality-open-testing-lab-btn"
+          onClick={() => setOpenTestingLabTrigger((n) => n + 1)}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-md shadow-cyan-500/25 transition"
+        >
+          <FlaskConical className="w-4 h-4" />
+          Open Testing Lab
+        </button>
+      </div>
+
       {/* PHASE 2: MK MASTER AI BRAIN (Premium Neural Coordinator above preserved MK Mentality Vault) */}
-      <MkMasterAiBrain lessons={safeLessons} />
+      <MkMasterAiBrain
+        lessons={safeLessons}
+        openTestingLabTrigger={openTestingLabTrigger}
+      />
 
       {/* Header & Self-Learning Summary KPIs */}
       <div className="bg-gradient-to-r from-[#0d1424] via-[#11192e] to-[#0d1424] border border-violet-500/30 rounded-2xl p-5">

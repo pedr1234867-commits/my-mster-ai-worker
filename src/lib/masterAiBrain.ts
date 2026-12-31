@@ -976,7 +976,7 @@ export async function getMasterBrainOverview(
 
       const labRes = await runIsolatedModule(
         "AI_TESTING_LAB",
-        8_000,
+        12_000,
         () =>
           runAiIntelligenceTestingLab(
             { mode: "LIVE_AND_OFFLINE", recordHistory: false, forceRefresh },
