@@ -956,6 +956,8 @@ export interface MemoryQualityAuditReport {
   outdatedCount: number;
   unsupportedCount: number;
   traceabilityCoveragePct: number;
+  signalCoveragePct?: number;
+  lessonTraceabilityPct?: number;
   issues: MemoryQualityIssue[];
 }
 
@@ -2610,6 +2612,8 @@ export interface TestingLabModuleResult {
   moduleName: string;
   phaseTarget: string;
   verdict: IntelligenceTestVerdict;
+  functionalTestPassed?: boolean;
+  researchReliabilityBand?: "HIGH" | "MODERATE" | "LOW" | "INSUFFICIENT";
   latencyMs: number;
   evidenceScore: number;
   confidenceScore: number;

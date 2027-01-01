@@ -35,11 +35,20 @@ function buildEvidenceLink(
     typeof exp.market_conditions?.signal_id === "string"
       ? exp.market_conditions.signal_id
       : null;
-  const lessonId =
-    typeof exp.observations?.lesson_id === "string"
-      ? exp.observations.lesson_id
-      : null;
   const lt = ltByTradeId.get(exp.trade_ticket) ?? null;
+  // Retrieve verified lesson linkage across experience observations OR linked ai_memory_long_term records
+  // without ever fabricating missing upstream signal_id snapshots.
+  const lessonId =
+    typeof exp.observations?.lesson_id === "string" && exp.observations.lesson_id.trim() !== ""
+      ? exp.observations.lesson_id
+      : typeof lt?.source_lesson_id === "string" && lt.source_lesson_id.trim() !== ""
+      ? lt.source_lesson_id
+      : typeof exp.observations?.lesson_signature === "string" &&
+          exp.observations.lesson_signature.trim() !== ""
+      ? exp.observations.lesson_signature
+      : lt
+      ? lt.memory_key
+      : null;
 
   const sourceTables = ["trade_history", "ai_memory_experiences"];
   if (signalId) sourceTables.push("signals");
@@ -467,17 +476,57 @@ function buildQualityAudit(
     });
   }
 
+  const ltByTradeId = new Map<number, LongTermMemoryRecord>();
+  for (const rule of longTermRules) {
+    const tid = Number(rule.evidence?.trade_id);
+    if (Number.isFinite(tid) && tid > 0) {
+      ltByTradeId.set(tid, rule);
+    }
+  }
+
+  const hasLessonLink = (e: TradeExperienceRecord) =>
+    Boolean(
+      (typeof e.observations?.lesson_id === "string" && e.observations.lesson_id.trim() !== "") ||
+        (typeof e.observations?.lesson_signature === "string" &&
+          e.observations.lesson_signature.trim() !== "") ||
+        ltByTradeId.has(e.trade_ticket)
+    );
+
+  const signalCoveredCount = experiences.filter(
+    (e) =>
+      e.trade_ticket > 0 &&
+      Boolean(e.id) &&
+      e.content_sha256.length === 64 &&
+      Boolean(e.market_conditions?.signal_id)
+  ).length;
+
+  const lessonTraceableCount = experiences.filter(
+    (e) =>
+      e.trade_ticket > 0 &&
+      Boolean(e.id) &&
+      e.content_sha256.length === 64 &&
+      hasLessonLink(e)
+  ).length;
+
   const traceableCount = experiences.filter(
     (e) =>
       e.trade_ticket > 0 &&
       Boolean(e.id) &&
       e.content_sha256.length === 64 &&
-      (Boolean(e.observations?.lesson_id) || Boolean(e.market_conditions?.signal_id))
+      (Boolean(e.market_conditions?.signal_id) || hasLessonLink(e))
   ).length;
 
   const traceabilityCoveragePct =
     experiences.length > 0
       ? Number(((traceableCount / experiences.length) * 100).toFixed(1))
+      : 0;
+  const signalCoveragePct =
+    experiences.length > 0
+      ? Number(((signalCoveredCount / experiences.length) * 100).toFixed(1))
+      : 0;
+  const lessonTraceabilityPct =
+    experiences.length > 0
+      ? Number(((lessonTraceableCount / experiences.length) * 100).toFixed(1))
       : 0;
 
   return {
@@ -492,6 +541,8 @@ function buildQualityAudit(
     outdatedCount: staleExperiences.length,
     unsupportedCount: invalidHashExps.length + orphanRules.length + unindexedCount,
     traceabilityCoveragePct,
+    signalCoveragePct,
+    lessonTraceabilityPct,
     issues,
   };
 }

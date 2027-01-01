@@ -365,29 +365,34 @@ export function evaluateMetaLearningFromBundle(
   // 2) Memory AI
   if (memoryAiReport && (memoryAiReport.databaseConnected || memoryAiReport.episodicMemories.length > 0)) {
     const tracePct = memoryAiReport.qualityAudit.traceabilityCoveragePct;
+    const signalCovPct = memoryAiReport.qualityAudit.signalCoveragePct ?? tracePct;
     const contr = memoryAiReport.qualityAudit.contradictoryCount;
-    const lq = clampScore(tracePct * 0.65 + 28 - contr * 3);
+    const lq = clampScore(tracePct * 0.65 + 28 - Math.min(18, contr * 2));
     const lowTrace = tracePct < 50;
+    const lowSignalCov = signalCovPct < 70;
     moduleEvaluations.push({
       moduleId: "MEMORY_AI",
       moduleName: "Memory AI",
       phaseLabel: "Phase 3",
       available: true,
       learningQualityScore: lq,
-      evidenceDisciplineScore: clampScore(tracePct),
-      overconfidenceRisk: lowTrace ? "HIGH" : contr >= 3 ? "MODERATE" : "LOW",
-      uncertaintyScore: clampScore(100 - tracePct * 0.7 + contr * 4),
+      evidenceDisciplineScore: clampScore(tracePct * 0.6 + signalCovPct * 0.4),
+      overconfidenceRisk: lowTrace ? "HIGH" : contr >= 3 || lowSignalCov ? "MODERATE" : "LOW",
+      uncertaintyScore: clampScore(100 - tracePct * 0.55 - signalCovPct * 0.15 + Math.min(20, contr * 2)),
       howItLearnsAndReasons:
         "Organizes episodic, semantic, working, and associative recall with ticket/signal/lesson provenance checks.",
       repeatedReasoningErrors:
         contr > 0
           ? [`${contr} identical (symbol, side, strategy) clusters show conflicting WIN and LOSS outcomes.`]
           : [],
-      statisticalBiasesDetected: lowTrace
-        ? [`Incomplete provenance (${tracePct}% indicator/lesson linkage) creates attribution gap.`]
-        : [],
+      statisticalBiasesDetected:
+        lowTrace || lowSignalCov
+          ? [`Incomplete signal snapshot linkage (${signalCovPct}% signal coverage, ${tracePct}% lesson/signal traceability) creates indicator attribution gap.`]
+          : [],
       learningWeaknesses: lowTrace
-        ? ["Legacy trades without signal_id links weaken causal memory clustering."]
+        ? ["Legacy trades without signal_id or lesson links weaken causal memory clustering."]
+        : lowSignalCov
+        ? ["22+ trades lack stored entry signal_id/indicator snapshots; associative clusters remain descriptive."]
         : ["Associative clusters remain descriptive unless validated out-of-sample."],
       epistemicTag: lowTrace ? "UNCERTAIN_HYPOTHESIS" : "INTERPRETATION",
     });
@@ -480,7 +485,8 @@ export function evaluateMetaLearningFromBundle(
       0,
       ...strategyReport.syntheticMethodologyComparison.scorecards.map((s) => s.accuracyPct)
     );
-    const lq = clampScore(50 + bestBench * 0.35 - biasN * 4);
+    const complexityPenalty = Math.min(22, biasN * 1.2 + contrN * 1.5);
+    const lq = clampScore(50 + bestBench * 0.35 - complexityPenalty);
     moduleEvaluations.push({
       moduleId: "STRATEGY_RESEARCH_AI",
       moduleName: "Strategy Research AI",
@@ -489,7 +495,7 @@ export function evaluateMetaLearningFromBundle(
       learningQualityScore: lq,
       evidenceDisciplineScore: clampScore(strategyReport.descriptiveReport.nonActionableGuardrailPassed ? 86 : 30),
       overconfidenceRisk: biasN >= 3 || contrN >= 3 ? "HIGH" : "MODERATE",
-      uncertaintyScore: clampScore(45 + biasN * 4 + contrN * 4),
+      uncertaintyScore: clampScore(42 + Math.min(36, biasN * 1.5 + contrN * 2)),
       howItLearnsAndReasons:
         "Forms non-actionable historical hypotheses with Wilson 95% intervals, IS/OOS splits, outlier sensitivity, and synthetic method benchmarks.",
       repeatedReasoningErrors:

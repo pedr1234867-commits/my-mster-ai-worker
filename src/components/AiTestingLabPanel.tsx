@@ -672,8 +672,21 @@ export default function AiTestingLabPanel({
                       {mod.verdict}
                     </span>
                     <span className="text-slate-300">
-                      Assertions: {mod.assertionsPassed}/{mod.assertionsTotal}
+                      Functional: {mod.functionalTestPassed === false ? "FAIL" : "PASS"} ({mod.assertionsPassed}/{mod.assertionsTotal})
                     </span>
+                    {mod.researchReliabilityBand && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded border ${
+                          mod.researchReliabilityBand === "HIGH"
+                            ? "border-emerald-500/40 text-emerald-300 bg-emerald-500/10"
+                            : mod.researchReliabilityBand === "MODERATE"
+                            ? "border-amber-500/40 text-amber-300 bg-amber-500/10"
+                            : "border-rose-500/40 text-rose-300 bg-rose-500/10"
+                        }`}
+                      >
+                        Reliability: {mod.researchReliabilityBand}
+                      </span>
+                    )}
                     <span className="text-cyan-300">Evidence: {mod.evidenceScore}%</span>
                     <span className="text-slate-500">{mod.latencyMs}ms</span>
                   </div>

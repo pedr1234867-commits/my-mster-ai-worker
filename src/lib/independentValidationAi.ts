@@ -915,10 +915,24 @@ export function validateResearchFromBundle(
       ? Math.round(avail.reduce((s, m) => s + m.reasoningConsistencyScore, 0) / avail.length)
       : 0;
 
+  const blindHoldoutTest = blindTests.find(
+    (t) => t.testId === "blind_historical_demo_holdout"
+  );
+
   let overallClassification: ValidationClassification = "VERIFIED";
-  if (critAnomalies > 0 || rejectedCount >= 2) {
+  if (
+    critAnomalies > 0 ||
+    rejectedCount >= 2 ||
+    blindHoldoutTest?.observedClassification === "REJECTED"
+  ) {
     overallClassification = "REJECTED";
-  } else if (avail.length < 5 || insuffCount >= 3 || rejectedCount === 1 || evAvg < 60) {
+  } else if (
+    avail.length < 5 ||
+    insuffCount >= 3 ||
+    rejectedCount === 1 ||
+    evAvg < 60 ||
+    blindHoldoutTest?.observedClassification === "INSUFFICIENT_EVIDENCE"
+  ) {
     overallClassification = "INSUFFICIENT_EVIDENCE";
   }
 

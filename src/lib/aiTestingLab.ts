@@ -548,7 +548,47 @@ function verdictFromAssertions(
   return "PASS";
 }
 
+function finalizeModuleResult(res: TestingLabModuleResult): TestingLabModuleResult {
+  const functionalTestPassed =
+    res.assertionsTotal > 0 && res.assertionsPassed === res.assertionsTotal;
+  const researchReliabilityBand: TestingLabModuleResult["researchReliabilityBand"] =
+    res.verdict === "INSUFFICIENT_EVIDENCE"
+      ? "INSUFFICIENT"
+      : res.evidenceScore >= 75 && res.confidenceScore >= 65
+      ? "HIGH"
+      : res.evidenceScore >= 50 && res.confidenceScore >= 40
+      ? "MODERATE"
+      : "LOW";
+  return {
+    ...res,
+    functionalTestPassed,
+    researchReliabilityBand,
+  };
+}
+
 function evaluateSingleModuleResult(
+  moduleId: TestableAiModuleId,
+  ctx: {
+    health: MemoryHealthReport;
+    rawMemory: MemoryRetrievalResult;
+    memoryAiReport: MemoryAiResearchReport | null;
+    marketReport: MarketResearchReport | null;
+    criticReport: CriticAiReport | null;
+    strategyReport: StrategyResearchReport | null;
+    simulationReport: SimulationAiReport | null;
+    learningReport: LearningAiReport | null;
+    councilReport: AiCouncilReport | null;
+    metaLearningReport: MetaLearningAiReport | null;
+    validationReport: IndependentValidationAiReport | null;
+    knowledgeBankReport: PermanentKnowledgeBankReport | null;
+    offlineMode: boolean;
+  },
+  latencyMs: number
+): TestingLabModuleResult {
+  return finalizeModuleResult(evaluateSingleModuleResultInner(moduleId, ctx, latencyMs));
+}
+
+function evaluateSingleModuleResultInner(
   moduleId: TestableAiModuleId,
   ctx: {
     health: MemoryHealthReport;
@@ -662,7 +702,9 @@ function evaluateSingleModuleResult(
       phaseTarget,
       verdict: verdictFromAssertions(assertions, {
         isDegraded: Boolean(r && !r.databaseConnected && !ctx.offlineMode),
-        hasInsufficientEvidence: Boolean(r && r.episodicMemories.length === 0),
+        hasInsufficientEvidence: Boolean(
+          r && (r.episodicMemories.length === 0 || r.qualityAudit.traceabilityCoveragePct < 50)
+        ),
       }),
       latencyMs,
       evidenceScore: r ? Math.round(r.qualityAudit.traceabilityCoveragePct) : 0,
@@ -671,7 +713,7 @@ function evaluateSingleModuleResult(
       assertionsTotal: assertions.length,
       assertions,
       summary: r
-        ? `Audited ${r.episodicMemories.length} episodic records across ${r.semanticClusters.length} semantic clusters (${r.qualityAudit.traceabilityCoveragePct}% traceability).`
+        ? `Audited ${r.episodicMemories.length} episodic records across ${r.semanticClusters.length} semantic clusters (${r.qualityAudit.traceabilityCoveragePct}% traceability, ${r.qualityAudit.signalCoveragePct ?? r.qualityAudit.traceabilityCoveragePct}% signal snapshot coverage).`
         : "Memory AI unavailable.",
       evidenceRefs: (r?.episodicMemories || [])
         .slice(0, 4)
@@ -862,7 +904,9 @@ function evaluateSingleModuleResult(
       moduleId,
       moduleName,
       phaseTarget,
-      verdict: verdictFromAssertions(assertions),
+      verdict: verdictFromAssertions(assertions, {
+        isDegraded: Boolean(r && r.reliabilityReport.overallReliabilityScore < 50),
+      }),
       latencyMs,
       evidenceScore: r ? r.reliabilityReport.overallReliabilityScore : 0,
       confidenceScore: r ? r.reliabilityReport.overallReliabilityScore : 0,
@@ -914,7 +958,11 @@ function evaluateSingleModuleResult(
       moduleId,
       moduleName,
       phaseTarget,
-      verdict: verdictFromAssertions(assertions),
+      verdict: verdictFromAssertions(assertions, {
+        hasInsufficientEvidence: Boolean(
+          r && (r.overallAssessment.evidenceScore < 50 || r.overallAssessment.uncertaintyScore >= 75)
+        ),
+      }),
       latencyMs,
       evidenceScore: r ? r.overallAssessment.evidenceScore : 0,
       confidenceScore: r ? Math.max(0, 100 - r.overallAssessment.uncertaintyScore) : 0,
@@ -1017,7 +1065,9 @@ function evaluateSingleModuleResult(
       moduleId,
       moduleName,
       phaseTarget,
-      verdict: verdictFromAssertions(assertions),
+      verdict: verdictFromAssertions(assertions, {
+        isDegraded: Boolean(r && r.overallMetaAssessment.metaQualityScore < 50),
+      }),
       latencyMs,
       evidenceScore: r ? r.overallMetaAssessment.metaQualityScore : 0,
       confidenceScore: r

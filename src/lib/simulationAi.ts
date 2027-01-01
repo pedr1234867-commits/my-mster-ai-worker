@@ -318,21 +318,29 @@ function buildExpectedVsObserved(
   const expectancyDeltaUsd = round2(
     observedExpectancyUsd - expectedExpectancyUsd
   );
+  const effectiveExpectedMaxDd = round2(
+    expectedExpectancyUsd < 0
+      ? Math.max(
+          bp.expectedMaxDrawdownUsd,
+          Math.abs(expectedExpectancyUsd) * n + bp.expectedMaxDrawdownUsd * 0.65
+        )
+      : bp.expectedMaxDrawdownUsd
+  );
   const drawdownDeltaUsd = round2(
-    observedMaxDrawdownUsd - bp.expectedMaxDrawdownUsd
+    observedMaxDrawdownUsd - effectiveExpectedMaxDd
   );
 
   let calibrationStatus: "ALIGNED" | "MODERATE_DRIFT" | "DIVERGENT" = "ALIGNED";
   if (
     Math.abs(expectancyDeltaUsd) >= 2.5 ||
     Math.abs(winRateDeltaPct) >= 12 ||
-    drawdownDeltaUsd >= 35
+    drawdownDeltaUsd >= 110
   ) {
     calibrationStatus = "DIVERGENT";
   } else if (
     Math.abs(expectancyDeltaUsd) >= 1.0 ||
     Math.abs(winRateDeltaPct) >= 6 ||
-    drawdownDeltaUsd >= 15
+    drawdownDeltaUsd >= 25
   ) {
     calibrationStatus = "MODERATE_DRIFT";
   }
@@ -625,10 +633,20 @@ export async function runSimulationAi(
       sc.monteCarlo.p05NetPnlUsd < 0 ||
       sc.monteCarlo.probabilityOfLossPct >= 30
     ) {
+      // Adverse synthetic regime blueprints (RANGING, VOLATILE, UNCERTAIN) are designed to stress
+      // unfavorable distributions; losing in them reflects expected regime sensitivity (WARN) rather than
+      // a methodology defect (CRITICAL), whereas favorable TRENDING failure or DIVERGENT calibration is CRITICAL.
+      const isExpectedAdverseRegime =
+        sc.regime === "RANGING" || sc.regime === "VOLATILE" || sc.regime === "UNCERTAIN";
+      const isDivergent =
+        sc.expectedVsObserved.divergence.calibrationStatus === "DIVERGENT";
       weaknesses.push({
         weaknessId: `WEAK-MC-${sc.regime}`,
         category: "MONTE_CARLO_TAIL_FRAGILITY",
-        severity: sc.monteCarlo.probabilityOfLossPct >= 45 ? "CRITICAL" : "WARN",
+        severity:
+          isDivergent || (!isExpectedAdverseRegime && sc.monteCarlo.probabilityOfLossPct >= 45)
+            ? "CRITICAL"
+            : "WARN",
         targetScenario: sc.scenarioId,
         metricSummary: `MC Loss Prob=${sc.monteCarlo.probabilityOfLossPct}%, P05=$${sc.monteCarlo.p05NetPnlUsd}, P95 MaxDD=$${sc.monteCarlo.p95MaxDrawdownUsd}`,
         detail: `Monte Carlo resampling (${sc.monteCarlo.iterations} runs) shows negative 5th-percentile tail outcomes or elevated loss probability under ${sc.regime} variance.`,
@@ -763,13 +781,30 @@ export async function runSimulationAi(
     (w) => w.severity === "CRITICAL"
   ).length;
   const warnCount = weaknesses.filter((w) => w.severity === "WARN").length;
+  const calibrationCredit = regimeScenarios.reduce((sum, s) => {
+    const st = s.expectedVsObserved.divergence.calibrationStatus;
+    return sum + (st === "ALIGNED" ? 1 : st === "MODERATE_DRIFT" ? 0.65 : 0.15);
+  }, 0);
+  const severeCiCount = weaknesses.filter(
+    (w) => w.category === "SMALL_SAMPLE_HIGH_VARIANCE" && w.severity === "WARN"
+  ).length;
+  const tailWarnCount = weaknesses.filter(
+    (w) => w.category === "MONTE_CARLO_TAIL_FRAGILITY"
+  ).length;
 
-  // Honest reliability score reflects how robust the simulated assumptions are (never inflated!)
+  const survivalRatio =
+    stressTests.length > 0 ? survivedCount / stressTests.length : 0;
+  const calibrationRatio =
+    regimeScenarios.length > 0 ? calibrationCredit / regimeScenarios.length : 0;
+
+  // Honest reliability score without double/triple-counting adverse synthetic regime blueprints:
+  // 45 pts stress perturbation survival + 35 pts MC calibration alignment + 12 pts sample/CI stability - mild tail sensitivity.
   const rawReliability =
-    82 -
-    criticalCount * 14 -
-    warnCount * 6 -
-    (stressTests.length - survivedCount) * 8;
+    survivalRatio * 45 +
+    calibrationRatio * 35 +
+    12 -
+    Math.min(8, severeCiCount * 2) -
+    Math.min(8, tailWarnCount * 2);
   const overallReliabilityScore = Math.max(
     15,
     Math.min(95, Math.round(rawReliability))

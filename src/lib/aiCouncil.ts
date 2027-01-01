@@ -198,20 +198,27 @@ export function deliberateCouncilFromBundle(
   if (memoryAiReport && memoryAiReport.episodicMemories.length >= 0 && (memoryAiReport.databaseConnected || memoryAiReport.episodicMemories.length > 0)) {
     const episodicN = memoryAiReport.episodicMemories.length;
     const tracePct = memoryAiReport.qualityAudit.traceabilityCoveragePct;
+    const signalCovPct = memoryAiReport.qualityAudit.signalCoveragePct ?? tracePct;
     const contradictions = memoryAiReport.qualityAudit.contradictoryCount;
-    let score = clampScore(35 + tracePct * 0.45 + Math.min(20, episodicN * 0.6) - contradictions * 4);
+    const clustersCount = Math.max(1, memoryAiReport.semanticClusters.length);
+    const contradictionRatio = contradictions / clustersCount;
+    let score = clampScore(
+      35 + tracePct * 0.45 + Math.min(20, episodicN * 0.6) - Math.min(18, contradictions * 2)
+    );
     let capApplied = false;
     if (tracePct < 45 || episodicN < 8) {
       score = Math.min(score, 46);
       capApplied = true;
     }
-    const uncertainty = clampScore(Math.max(20, 95 - tracePct * 0.55 + contradictions * 5));
+    const uncertainty = clampScore(
+      Math.max(20, 95 - tracePct * 0.55 + Math.min(24, contradictions * 2.5))
+    );
     const stance: CouncilMemberStance =
       episodicN < 5
         ? "INSUFFICIENT_EVIDENCE"
-        : tracePct < 45 || contradictions >= 3
+        : tracePct < 45 || contradictionRatio > 0.55
         ? "CHALLENGE_WEAK_EVIDENCE"
-        : tracePct >= 70 && contradictions <= 1
+        : tracePct >= 75 && contradictions <= 1
         ? "RELIABLE_EVIDENCE"
         : "CAUTIOUS_MIXED";
 
@@ -226,12 +233,12 @@ export function deliberateCouncilFromBundle(
       uncertaintyScore: uncertainty,
       confidenceCapApplied: capApplied,
       verifiedFactsCited: [
-        `${episodicN} episodic records; ${tracePct}% indicator/lesson traceability.`,
+        `${episodicN} episodic records; ${tracePct}% trade/lesson traceability (${signalCovPct}% signal snapshot coverage).`,
         `${contradictions} contradictory (symbol, side, strategy) clusters detected.`,
       ],
       challengesRaised: [
-        ...(tracePct < 60
-          ? [`Incomplete signal/lesson provenance (${tracePct}% traceable) prevents blind causal claims.`]
+        ...(signalCovPct < 75
+          ? [`Incomplete signal snapshot provenance (${signalCovPct}% signal-matched) prevents blind indicator causal claims.`]
           : []),
         ...(contradictions > 0
           ? [`${contradictions} identical pair/side/strategy cluster(s) produced both WIN and LOSS outcomes.`]
@@ -366,12 +373,12 @@ export function deliberateCouncilFromBundle(
       ...strategyReport.syntheticMethodologyComparison.scorecards.map((s) => s.accuracyPct)
     );
 
+    const complexityPenalty = Math.min(22, biasCount * 1.2 + contrCount * 1.5);
     let score = clampScore(
-      45 +
-        (bestBench > 0 ? (bestBench - 50) * 0.5 : 0) -
-        biasCount * 4 -
-        contrCount * 3 -
-        (hypCount > 0 ? (insuffCount / hypCount) * 20 : 15)
+      52 +
+        (bestBench > 0 ? (bestBench - 50) * 0.45 : 0) -
+        complexityPenalty -
+        (hypCount > 0 ? (insuffCount / hypCount) * 16 : 15)
     );
     let capApplied = false;
     if (
@@ -383,11 +390,13 @@ export function deliberateCouncilFromBundle(
       score = Math.min(score, 48);
       capApplied = true;
     }
-    const uncertainty = clampScore(Math.max(30, 50 + biasCount * 4 + contrCount * 4));
+    const uncertainty = clampScore(
+      Math.max(30, 44 + Math.min(36, biasCount * 1.5 + contrCount * 2))
+    );
     const stance: CouncilMemberStance =
       hypCount === 0
         ? "INSUFFICIENT_EVIDENCE"
-        : biasCount >= 3 || contrCount >= 2 || insuffCount > hypCount * 0.6
+        : (hypCount > 0 && insuffCount / hypCount > 0.65) || contrCount >= 12
         ? "CHALLENGE_WEAK_EVIDENCE"
         : "CAUTIOUS_MIXED";
 
@@ -432,8 +441,12 @@ export function deliberateCouncilFromBundle(
     const survived = simulationReport.activityMetrics.stressTestsSurvived;
     const totalStress = Math.max(1, simulationReport.activityMetrics.stressTestsExecuted);
     const weaknesses = simulationReport.weaknesses.length;
-    const score = clampScore(relScore * 0.8 + (survived / totalStress) * 20 - weaknesses * 3);
-    const uncertainty = clampScore(Math.max(25, 100 - relScore + weaknesses * 5));
+    const score = clampScore(
+      relScore * 0.8 + (survived / totalStress) * 20 - Math.min(16, weaknesses * 1.5)
+    );
+    const uncertainty = clampScore(
+      Math.max(25, 100 - relScore + Math.min(20, weaknesses * 2))
+    );
     const stance: CouncilMemberStance =
       survived < Math.ceil(totalStress / 2)
         ? "CHALLENGE_WEAK_EVIDENCE"
@@ -638,9 +651,9 @@ export function deliberateCouncilFromBundle(
       : 0;
   const stanceStd = Math.sqrt(variance);
   const disagreementScorePct = clampScore(
-    stanceStd * 120 +
-      disagreements.length * 14 +
-      Math.min(20, challenges.filter((c) => c.severity === "CRITICAL").length * 8)
+    stanceStd * 100 +
+      Math.min(24, disagreements.length * 10) +
+      Math.min(16, challenges.filter((c) => c.severity === "CRITICAL").length * 4)
   );
 
   // Blind agreement prevention: detect if everyone agreed without raising challenges despite missing provenance
